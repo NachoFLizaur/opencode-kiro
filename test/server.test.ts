@@ -1595,6 +1595,35 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
 // ---------------------------------------------------------------------------
 
 describe("aisdk sdk hook + lifecycle", () => {
+  test("user interrupts reach capable owned SDKs without changing older SDKs", async () => {
+    const h = makeMockContext()
+    const cleanup = await runSetup(h)
+    const older = makeSdkInstance()
+    const cancelTurn = vi.fn(() => true)
+    const capable = { ...makeSdkInstance(), cancelTurn }
+    mockCreateKiroAcp
+      .mockReturnValueOnce(older as unknown as ReturnType<typeof createKiroAcp>)
+      .mockReturnValueOnce(capable as unknown as ReturnType<typeof createKiroAcp>)
+    const unowned = { cancelTurn: vi.fn() }
+    for (const cwd of ["/first", "/second"]) {
+      await h.sdkHook({ model: {}, package: "kiro-acp-ai-provider", options: { cwd }, sdk: unowned })
+    }
+
+    h.events.push({ type: "session.execution.interrupted", data: { sessionID: "ses_child", reason: "user" } })
+    await flush()
+
+    expect(cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "ses_child" })
+    expect(unowned.cancelTurn).not.toHaveBeenCalled()
+    expect(older.languageModel).not.toHaveBeenCalled()
+    expect(older.shutdown).not.toHaveBeenCalled()
+    expect(h.events.streams).toHaveLength(2)
+
+    await expect(Promise.resolve(cleanup())).resolves.toBeUndefined()
+    expect(older.shutdown).toHaveBeenCalledOnce()
+    expect(capable.shutdown).toHaveBeenCalledOnce()
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledOnce()
+  })
+
   test("hook is registered providerID-scoped and overwrites a pre-populated event.sdk with the owned instance", async () => {
     const h = makeMockContext()
     const cleanup = await runSetup(h)
