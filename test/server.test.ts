@@ -111,6 +111,21 @@ function createEventStream() {
   }
 }
 
+function createEventSource() {
+  const streams: Array<ReturnType<typeof createEventStream>> = []
+  return {
+    streams,
+    subscribe() {
+      const stream = createEventStream()
+      streams.push(stream)
+      return stream.iterable
+    },
+    push(event: unknown) {
+      for (const stream of streams) stream.push(event)
+    },
+  }
+}
+
 /** hand-built IntegrationDraft mock recording upserts + method registrations */
 function makeIntegrationDraft() {
   const integrations = new Map<string, { id: string; name: string }>()
@@ -302,7 +317,7 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
   const reload = vi.fn(async () => {})
   const integrationReload = vi.fn(async () => {})
   const active = vi.fn(async (): Promise<unknown> => undefined)
-  const events = createEventStream()
+  const events = createEventSource()
 
   const raw = {
     integration: {
@@ -339,7 +354,7 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
         return { dispose }
       }),
     },
-    event: { subscribe: vi.fn(() => events.iterable) },
+    event: { subscribe: vi.fn(() => events.subscribe()) },
     // present only when a test opts in — see the docblock above
     ...(init.options !== undefined ? { options: init.options } : {}),
   }
@@ -446,6 +461,26 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+test("event subscribers receive independent copies and close separately", async () => {
+  const events = createEventSource()
+  const first = events.subscribe()[Symbol.asyncIterator]()
+  const second = events.subscribe()[Symbol.asyncIterator]()
+  const event = kiroEvent()
+  const firstRead = first.next()
+  const secondRead = second.next()
+
+  events.push(event)
+  await expect(firstRead).resolves.toEqual({ value: event, done: false })
+  await expect(secondRead).resolves.toEqual({ value: event, done: false })
+
+  await first.return!()
+  const nextRead = second.next()
+  events.push(credentialUpdatedEvent())
+  await expect(nextRead).resolves.toEqual({ value: credentialUpdatedEvent(), done: false })
+  await second.return!()
+  for (const stream of events.streams) expect(stream.returned).toHaveBeenCalledOnce()
 })
 
 // ---------------------------------------------------------------------------
@@ -1681,7 +1716,7 @@ describe("aisdk sdk hook + lifecycle", () => {
     expect(h.disposeSpies.hook).toHaveBeenCalledTimes(2)
     expect(h.hooks.get("sdk")!.dispose).toHaveBeenCalledTimes(1)
     expect(h.hooks.get("language")!.dispose).toHaveBeenCalledTimes(1)
-    expect(h.events.returned).toHaveBeenCalledTimes(1)
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
 
     // a later third call is equally safe and disposes nothing again
@@ -1708,7 +1743,7 @@ describe("aisdk sdk hook + lifecycle", () => {
     // every other resource was still disposed
     expect(h.disposeSpies.provider).toHaveBeenCalledTimes(1)
     expect(h.disposeSpies.integration).toHaveBeenCalledTimes(1)
-    expect(h.events.returned).toHaveBeenCalledTimes(1)
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledTimes(1)
   })
 
   test("setup failure runs partial cleanup over earlier registrations and rethrows", async () => {
