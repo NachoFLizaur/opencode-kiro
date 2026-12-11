@@ -185,6 +185,12 @@ The reason comes from kiro-cli's own log:
 - v2: `kiro-log/kiro-chat.log` in your temp directory, or in `$XDG_RUNTIME_DIR` on
   Linux when that is set.
 
+### Interrupting a turn
+
+A user interrupt cancels the open Kiro turn for that exact session, including a
+subagent session. Other interruption reasons are ignored. This needs an SDK version
+with `cancelTurn` from `kiro-acp-ai-provider`; with older SDKs, nothing happens.
+
 ### Disabling
 
 One `"-kiro"` directive in the same `plugins` array disables **everything**: it removes
