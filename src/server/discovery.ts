@@ -14,7 +14,7 @@
 import type { Integration, Model, Plugin } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
-import { resolveDiscoveryEngine } from "./engine.js"
+import { resolveDiscoveryEngine, type EngineStatus } from "./engine.js"
 import { isEngineRefusal } from "./retry.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
@@ -68,6 +68,7 @@ export interface KiroPluginOptions {
 export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
+  reportEngine?: (status: EngineStatus) => void
   snapshot: readonly ModelWithEfforts[] | undefined
   generation: number
   inflight: Promise<void> | undefined
@@ -314,7 +315,9 @@ export function createDiscover(
     try {
       const { listModels } = await import("kiro-acp-ai-provider")
       const probe = (async () => {
-        const engine = state.options.engine ?? (await resolveDiscoveryEngine(state.cwd))?.engine
+        const resolved = state.options.engine === undefined ? await resolveDiscoveryEngine(state.cwd) : undefined
+        if (resolved && gen === state.generation) state.reportEngine?.(resolved)
+        const engine = state.options.engine ?? resolved?.engine
         const options = {
           cwd: state.cwd,
           ...(engine === undefined ? {} : { engine }),
@@ -455,6 +458,7 @@ export async function registerDiscovery(
   context: Plugin.Context,
   resources: DiscoveryResources,
   options: KiroPluginOptions,
+  reportEngine?: (status: EngineStatus) => void,
 ): Promise<() => Promise<void>> {
   // per-location cwd from a public location-bearing response — never
   // process.cwd() at module load, and never a plugin option
@@ -462,6 +466,7 @@ export async function registerDiscovery(
   const state: DiscoveryState = {
     cwd: location.directory,
     options,
+    reportEngine,
     snapshot: undefined,
     generation: 0,
     inflight: undefined,

@@ -18,6 +18,7 @@ import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } 
 // including dependency names the packaging tests reject).
 import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
+import { observeEngineModel, type EngineStatus } from "./engine.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -61,6 +62,7 @@ export interface AisdkResources {
   ownedSdks: Set<KiroACPProvider>
   cache: Map<string, KiroACPProvider>
   disposeHooks: Array<() => Promise<void>>
+  toolCancelled?: (callId: string) => void
 }
 
 export function createAisdkResources(): AisdkResources {
@@ -166,6 +168,7 @@ export async function registerAisdkHook(
   context: Plugin.Context,
   resources: AisdkResources,
   options?: KiroPluginOptions,
+  reportEngine: (status: EngineStatus | undefined) => void = () => {},
 ): Promise<() => Promise<void>> {
   // providerID scoping per installed d.ts ModelHookOptions
   // (dist/promise/registration.d.ts): the hooks only fire for the kiro
@@ -187,6 +190,11 @@ export async function registerAisdkHook(
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
         sdk = createKiroAcp(settings as ProviderSettings)
         resources.ownedSdks.add(sdk)
+        const cancellable = sdk as KiroACPProvider & { onToolCallCancelled?: (listener: (callId: string) => void) => () => void }
+        if (typeof cancellable.onToolCallCancelled === "function") {
+          const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
+          resources.disposeHooks.push(async () => { unsubscribe() })
+        }
         if (key !== undefined) resources.cache.set(key, sdk)
       }
 
@@ -216,7 +224,8 @@ export async function registerAisdkHook(
         // String(...) coercion local to this module on purpose: the branded
         // Model.ID reads as a plain string at runtime, and discovery.ts's
         // asString helper is private (non-exported).
-        event.language = (event.sdk as KiroACPProvider).languageModel(String(event.model.modelID), overrides)
+        const provider = event.sdk as KiroACPProvider
+        event.language = observeEngineModel(provider.languageModel(String(event.model.modelID), overrides), provider, reportEngine)
       },
       { providerID: KIRO_PROVIDER_ID },
     )

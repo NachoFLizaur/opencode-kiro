@@ -1,10 +1,55 @@
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
+import type { Plugin } from "@opencode/plugin"
 
 export interface EngineStatus {
   engine: "v2" | "v3"
   selection: "default" | "explicit"
   ready: boolean
   fallbackReason?: string
+}
+
+/** Publish ready status once per change; cleanup disables late reports before metadata mutation. */
+export function createEngineReporter(context: Plugin.Context) {
+  let current: EngineStatus | undefined
+  let disposed = false
+  return {
+    read: () => current,
+    dispose: () => { disposed = true },
+    report(status: EngineStatus | undefined) {
+      if (disposed || !status || JSON.stringify(status) === JSON.stringify(current)) return
+      current = status
+      console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
+      void context.integration.reload().catch(() => {})
+    },
+  }
+}
+
+/** Observe startup after model calls without altering their results or receiver; old SDKs make no status claim. */
+export function observeEngineModel<T>(model: T, provider: KiroACPProvider, report: (status: EngineStatus | undefined) => void): T {
+  if (typeof model !== "object" || model === null) return model
+  const methods = model as Record<string, unknown>
+  if (!["doStream", "doGenerate"].some((key) => typeof methods[key] === "function")) return model
+  return new Proxy(model, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      if ((key === "doStream" || key === "doGenerate") && typeof value === "function") {
+        return async (...args: unknown[]) => {
+          try { return await Reflect.apply(value, target, args) }
+          finally {
+            try { report(readEngineStatus(provider)) } catch {}
+          }
+        }
+      }
+      return value
+    },
+  })
+}
+
+/** Preserve other integration metadata while publishing the last ready engine for the TUI. */
+export function writeEngineStatus(ref: { id: string; name: string }, status: EngineStatus | undefined): void {
+  if (!status) return
+  const target = ref as typeof ref & { metadata?: Record<string, unknown> }
+  target.metadata = { ...target.metadata, kiroEngine: status }
 }
 
 /** Read only ready, validated SDK status; an older SDK or unstarted client yields no active-engine claim. */

@@ -24,6 +24,7 @@ import type { JSX } from "@opentui/solid"
 import type { CreditThemeTokens } from "./tui/credits-box-view.js"
 import type { SessionCredits } from "./tui/credits.js"
 import { createLogoutWatcher } from "./tui/logout.js"
+import { createEngineWatcher } from "./tui/engine.js"
 import {
   clear,
   createTransientStore,
@@ -124,8 +125,14 @@ const plugin: Plugin.Definition = {
     // logged-out episode and removes the stale credential (tui/logout.ts). Its handler never
     // throws. The watcher is disposed before its listener so in-flight work stops first.
     const logout = createLogoutWatcher(context)
-    disposers.push(context.data.on("integration.updated", logout.handle))
+    const engine = createEngineWatcher(context)
+    disposers.push(context.data.on("integration.updated", (event) => {
+      logout.handle(event)
+      engine.handle(event)
+    }))
     disposers.push(logout.dispose)
+    disposers.push(engine.dispose)
+    engine.handle({})
 
     // Render-path data assembly (views stay presentation-only): every fresh durable read
     // reconciles the transient store first, so durable state stays authoritative and

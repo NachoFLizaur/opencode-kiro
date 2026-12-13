@@ -13,6 +13,7 @@
 // The SDK import stays lazy so dist/server.js loads under plain Node without
 // touching kiro-acp-ai-provider at module import time.
 import type { Credential, Integration, Plugin } from "@opencode/plugin"
+import { writeEngineStatus, type EngineStatus } from "./engine.js"
 import type { AuthStatus } from "kiro-acp-ai-provider"
 import type { ChildProcess } from "node:child_process"
 import { type LogoutState, writeLogoutFlag } from "./logout.js"
@@ -243,11 +244,13 @@ export async function registerAuth(
   resources: AuthResources,
   logout: LogoutState,
   onAuthenticated: () => void,
+  engineStatus?: () => EngineStatus | undefined,
 ): Promise<() => Promise<void>> {
   const registration = await context.integration.transform((draft) => {
     draft.update(KIRO_INTEGRATION_ID, (integration) => {
       integration.name = KIRO_INTEGRATION_NAME
       writeLogoutFlag(integration, logout)
+      writeEngineStatus(integration, engineStatus?.())
     })
     // forms shape per installed d.ts IntegrationOAuthMethodRegistration
     // (dist/promise/integration.d.ts). This flow needs no form fields, so the

@@ -140,6 +140,7 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
   await flush()
   return {
     directory,
+    cleanup,
     reload,
     raw,
     transform(editor: ProviderEditor) {
