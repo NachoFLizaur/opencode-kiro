@@ -12,8 +12,10 @@
 // with bounded backoff while the connection stays active.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Integration, Model, Plugin } from "@opencode/plugin"
-import type { KiroACPProviderSettings, ModelWithEfforts } from "kiro-acp-ai-provider"
+import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
+import { resolveDiscoveryEngine } from "./engine.js"
+import { isEngineRefusal } from "./retry.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -36,7 +38,7 @@ function asString(value: unknown): string {
 }
 
 // resolved plugin options (defaults applied by src/server.ts `resolveOptions`).
-// Exactly four keys — `trustAllTools` stays hardcoded and `cwd` is not an
+// `trustAllTools` stays hardcoded and `cwd` is not an
 // option by design: the per-location `integration.list().location.directory`
 // derivation is strictly better than a user-supplied path.
 //
@@ -49,6 +51,7 @@ export interface KiroPluginOptions {
   agent: string
   mcpTimeout: number
   discover: boolean
+  engine?: "v2" | "v3"
   stall?: NonNullable<KiroACPProviderSettings["stall"]>
 }
 
@@ -162,21 +165,21 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
 }
 
 // synchronous provider transform body. Reads only the captured snapshot:
-// - empty/undefined snapshot -> provider left untouched (fail open)
+// - empty/undefined snapshot -> catalog left untouched (fail open)
 // - rich models.dev Kiro entry -> exact case-sensitive intersection of source
 //   `Model.Info.modelID` against runtime `modelId`, metadata preserved
 // - no rich entry -> minimal self-registration of only runtime-returned models
 // Provider settings carry the deterministic SDK factory inputs that become
-// `event.options` for the aisdk hooks; `contextWindows` is keyed by the API
-// model ID (`Model.Info.modelID`), not the catalog key. `agent`, `mcpTimeout`
-// and (when configured) `stall` come from the resolved plugin options; all
-// three keys are on the sdk hook's SETTINGS_ALLOWLIST (src/server/aisdk.ts),
+// `event.options` for the aisdk hooks,
 // so custom values reach `createKiroAcp` through provider -> host overlay ->
 // `event.options` unchanged. `stall` is omitted when unset so the SDK
 // defaults apply.
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
   const snapshot = state.snapshot
-  if (snapshot === undefined || snapshot.length === 0) return
+  if (snapshot === undefined || snapshot.length === 0) {
+    if (state.options.engine !== undefined) applyProviderSettings(editor, state)
+    return
+  }
 
   const runtime = new Map(snapshot.map((model) => [model.modelId, model]))
 
@@ -214,6 +217,14 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
     }
   }
 
+  applyProviderSettings(editor, state, contextWindows)
+}
+
+function applyProviderSettings(
+  editor: ProviderEditor,
+  state: DiscoveryState,
+  contextWindows?: Record<string, number>,
+): void {
   editor.update(KIRO_PROVIDER_ID, (provider: MutableProvider) => {
     provider.name = KIRO_INTEGRATION_NAME
     provider.integrationID = KIRO_INTEGRATION_ID as Integration.ID
@@ -224,8 +235,9 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
       agent: state.options.agent,
       trustAllTools: true, // intentionally not exposed as a plugin option
       mcpTimeout: state.options.mcpTimeout,
+      ...(state.options.engine !== undefined ? { engine: state.options.engine } : {}),
       ...(state.options.stall !== undefined ? { stall: state.options.stall } : {}),
-      contextWindows,
+      ...(contextWindows !== undefined ? { contextWindows } : {}),
     }
   })
 }
@@ -235,7 +247,7 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
 //    retry, clear snapshot, bump generation (invalidates in-flight
 //    completions), reload
 // 2. coalesces onto an existing in-flight discovery
-// 3. runs `listModels({ cwd })` under a captured generation token, bounded by
+// 3. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
 //    DISCOVERY_TIMEOUT_MS
 // 4. validates unique case-sensitive modelIds; duplicates/exceptions → keep
 //    previous snapshot, no reload of partial data (fail open)
@@ -301,13 +313,20 @@ export function createDiscover(
   async function runDiscovery(gen: number, attempt: number): Promise<void> {
     try {
       const { listModels } = await import("kiro-acp-ai-provider")
-      const probe = listModels({ cwd: state.cwd })
+      const probe = (async () => {
+        const engine = state.options.engine ?? (await resolveDiscoveryEngine(state.cwd))?.engine
+        const options = {
+          cwd: state.cwd,
+          ...(engine === undefined ? {} : { engine }),
+        } satisfies ListModelsOptions & Pick<KiroPluginOptions, "engine">
+        return listModels(options)
+      })()
       const discovered = await Promise.race([probe, probeDeadline(gen, probe)])
       await publish(gen, discovered)
     } catch (error) {
       // superseded mid-flight: the outcome no longer matters, stay silent
       if (gen !== state.generation) return
-      const delay: number | undefined = RETRY_BACKOFF_MS[attempt]
+      const delay: number | undefined = isEngineRefusal(describeError(error)) ? undefined : RETRY_BACKOFF_MS[attempt]
       const next =
         delay === undefined ? "giving up until the next credential change" : `retrying in ${delay / 1000}s`
       console.error(

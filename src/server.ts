@@ -21,7 +21,7 @@ import { createRetryGuard, registerRetryGuard } from "./server/retry.js"
 // site is required. No `cwd` option by design — the per-location
 // integration.list() derivation is strictly better (discovery.ts).
 //
-// Exactly four options: `agent` (default "opencode"), `mcpTimeout` (default
+// Options: `agent` (default "opencode"), `mcpTimeout` (default
 // 45, must be a positive finite number of minutes), `discover` (default true),
 // and `stall` (no default: the SDK's stall watchdog defaults apply when it is
 // absent). `stall` is an object with optional `afterMs` (finite number >= 0,
@@ -29,7 +29,11 @@ import { createRetryGuard, registerRetryGuard } from "./server/retry.js"
 // members are dropped individually and an object left empty is treated as
 // absent. Type-invalid values fall back to the defaults and unknown keys are
 // ignored silently (fail open). `trustAllTools` is not exposed.
+// `engine` accepts "v2" or "v3"; unset leaves selection to the SDK.
 function resolveOptions(raw: Record<string, unknown>): KiroPluginOptions {
+  if (Object.hasOwn(raw, "engine") && raw.engine !== "v2" && raw.engine !== "v3") {
+    console.error('[opencode-kiro] invalid engine option; expected "v2" or "v3"; using the SDK default')
+  }
   const stall = resolveStall(raw.stall)
   return {
     agent: typeof raw.agent === "string" && raw.agent !== "" ? raw.agent : "opencode",
@@ -38,6 +42,7 @@ function resolveOptions(raw: Record<string, unknown>): KiroPluginOptions {
         ? raw.mcpTimeout
         : 45,
     discover: typeof raw.discover === "boolean" ? raw.discover : true,
+    ...(raw.engine === "v2" || raw.engine === "v3" ? { engine: raw.engine } : {}),
     ...(stall !== undefined ? { stall } : {}),
   }
 }
@@ -94,7 +99,7 @@ const plugin: Plugin.Plugin = {
       state.disposers.push(await registerDiscovery(context, state.discovery, options))
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
       state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
-      state.disposers.push(await registerAisdkHook(context, state.aisdk))
+      state.disposers.push(await registerAisdkHook(context, state.aisdk, options))
       state.disposers.push(registerInterruptCancellation(context, state.aisdk))
     } catch (error) {
       await Promise.resolve(cleanup()).catch(() => {})
