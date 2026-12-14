@@ -166,6 +166,7 @@ export async function registerAisdkHook(
   resources: AisdkResources,
   options: KiroPluginOptions,
   reportEngine: (status: EngineStatus | undefined) => void = () => {},
+  modelAvailable: (id: string) => boolean = () => true,
 ): Promise<() => Promise<void>> {
   let warned = false
   // providerID scoping per installed d.ts ModelHookOptions
@@ -233,7 +234,11 @@ export async function registerAisdkHook(
         // Model.ID reads as a plain string at runtime, and discovery.ts's
         // asString helper is private (non-exported).
         const provider = event.sdk as KiroACPProvider
-        event.language = observeEngineModel(provider.languageModel(String(event.model.modelID), overrides), provider, reportEngine)
+        const id = String(event.model.modelID)
+        event.language = observeEngineModel(provider.languageModel(id, overrides), provider, reportEngine, () => {
+          // Read current account membership at call time, including cached languages; unknown inventory bypasses this guard.
+          if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
+        })
       },
       { providerID: KIRO_PROVIDER_ID },
     )

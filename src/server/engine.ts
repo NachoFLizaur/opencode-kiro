@@ -38,7 +38,7 @@ export function createEngineReporter(context: Plugin.Context) {
 }
 
 /** Observe startup after model calls without altering their results or receiver; old SDKs make no status claim. */
-export function observeEngineModel<T>(model: T, provider: KiroACPProvider, report: (status: EngineStatus | undefined) => void): T {
+export function observeEngineModel<T>(model: T, provider: KiroACPProvider, report: (status: EngineStatus | undefined) => void, beforeRequest?: () => void): T {
   if (typeof model !== "object" || model === null) return model
   const methods = model as Record<string, unknown>
   if (!["doStream", "doGenerate"].some((key) => typeof methods[key] === "function")) return model
@@ -47,6 +47,7 @@ export function observeEngineModel<T>(model: T, provider: KiroACPProvider, repor
       const value = Reflect.get(target, key, receiver)
       if ((key === "doStream" || key === "doGenerate") && typeof value === "function") {
         return async (...args: unknown[]) => {
+          beforeRequest?.()
           try { return await Reflect.apply(value, target, args) }
           finally {
             try { report(readEngineStatus(provider)) } catch {}

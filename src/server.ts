@@ -105,7 +105,10 @@ const plugin: Plugin.Plugin = {
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
       state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
       state.disposers.push(await registerToolCancellation(context, state.aisdk))
-      state.disposers.push(await registerAisdkHook(context, state.aisdk, options, engine.report))
+      state.disposers.push(await registerAisdkHook(context, state.aisdk, options, engine.report, (id) => {
+        const snapshot = state.discovery.state?.snapshot
+        return snapshot === undefined || snapshot.some((model) => model.modelId === id)
+      }))
       state.disposers.push(registerInterruptCancellation(context, state.aisdk))
     } catch (error) {
       await Promise.resolve(cleanup()).catch(() => {})

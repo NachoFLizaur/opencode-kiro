@@ -11,11 +11,12 @@
 // A probe that fails or exceeds its deadline is reported on stderr and retried
 // with bounded backoff while the connection stays active.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
-import type { Integration, Model, Plugin } from "@opencode/plugin"
+import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { resolveDiscoveryEngine, supportsEngineStatus, type EngineStatus } from "./engine.js"
 import { isEngineRefusal } from "./retry.js"
+import { bundledModelInfos } from "./kiro-models.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -131,11 +132,8 @@ export function createDiscoveryResources(): DiscoveryResources {
   }
 }
 
-// effort-variant merge: empty runtime efforts → model untouched (no invented
-// variants); a defined baseline effort lands in `model.settings.effort`; each
-// runtime effort upserts a `variants[]` entry whose `settings.effort` carries
-// the effort string unchanged. Existing model variants not named by the
-// runtime are preserved.
+// Empty runtime efforts leave bundled variants intact; a nonempty list replaces them in runtime order.
+// A defined baseline effort is forwarded unchanged through model.settings.effort.
 //
 // The variant settings key must be the SDK's own `KiroACPProviderSettings.effort`
 // key: the host overlays the selected variant's settings onto `model.settings`,
@@ -153,69 +151,38 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
     model.settings = { ...model.settings, ...effortSettings(runtimeModel.baselineEffort) }
   }
 
-  for (const effort of runtimeModel.runtimeEfforts) {
-    const existing = model.variants.find((variant) => asString(variant.id) === effort)
-    if (existing !== undefined) {
-      existing.settings = { ...existing.settings, ...effortSettings(effort) }
-    } else {
-      model.variants.push({
-        id: effort as Model.VariantID,
-        settings: effortSettings(effort),
-      })
-    }
-  }
+  model.variants = runtimeModel.runtimeEfforts.map((effort) => ({ id: effort as Model.VariantID, settings: effortSettings(effort) }))
 }
 
-// synchronous provider transform body. Reads only the captured snapshot:
-// - empty/undefined snapshot -> catalog left untouched (fail open)
-// - rich models.dev Kiro entry -> exact case-sensitive intersection of source
-//   `Model.Info.modelID` against runtime `modelId`, metadata preserved
-// - no rich entry -> minimal self-registration of only runtime-returned models
-// Provider settings carry the deterministic SDK factory inputs that become
-// `event.options` for the aisdk hooks,
-// so custom values reach `createKiroAcp` through provider -> host overlay ->
-// `event.options` unchanged. `stall` is omitted when unset so the SDK
-// defaults apply.
+// Seed bundled metadata before discovery; a successful inventory is authoritative, including an empty one.
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
+  editor.add({ info: { id: KIRO_PROVIDER_ID as Provider.ID, name: KIRO_INTEGRATION_NAME,
+    integrationID: KIRO_INTEGRATION_ID as Integration.ID, package: KIRO_PROVIDER_PACKAGE, activation: "auto",
+    settings: { ...editor.get(KIRO_PROVIDER_ID)?.provider.settings } },
+    models: bundledModelInfos(KIRO_PROVIDER_ID as Provider.ID) })
+  applyProviderSettings(editor, state)
   const snapshot = state.snapshot
-  if (snapshot === undefined || snapshot.length === 0) {
-    if (state.routeBeforeDiscovery || state.options.engine !== undefined) applyProviderSettings(editor, state)
-    return
-  }
+  if (snapshot === undefined) return
 
   const runtime = new Map(snapshot.map((model) => [model.modelId, model]))
-
-  // rich = a models.dev Kiro entry with models is already in the editor
-  // (`get` does not upsert; `update` initializes missing records).
-  // Record models are read-only; mutations go through `models.update/remove`.
   const record: ProviderRecord = editor.get(KIRO_PROVIDER_ID)
-  const rich = record !== undefined && record.models.size > 0
-
-  if (rich) {
-    // snapshot the entries first: removal mutates the underlying map
-    for (const [catalogKey, catalogModel] of Array.from(record.models.entries())) {
-      const runtimeModel = runtime.get(asString(catalogModel.modelID))
-      if (runtimeModel === undefined) {
-        editor.models.remove(KIRO_PROVIDER_ID, catalogKey)
-        continue
-      }
-      editor.models.update(KIRO_PROVIDER_ID, catalogKey, (model) => {
-        applyEfforts(model, runtimeModel)
-      })
+  for (const [catalogKey, catalogModel] of Array.from(record!.models.entries())) {
+    const runtimeModel = runtime.get(asString(catalogModel.modelID))
+    if (runtimeModel === undefined) {
+      editor.models.remove(KIRO_PROVIDER_ID, catalogKey)
+      continue
     }
-  } else {
-    // fallback: publish only models actually returned by the runtime; the
-    // editor initializes missing records before the callback runs (upsert)
-    for (const runtimeModel of snapshot) {
-      editor.models.update(KIRO_PROVIDER_ID, runtimeModel.modelId, (model) => {
-        model.name = runtimeModel.name || runtimeModel.modelId
-        model.modelID = runtimeModel.modelId as Model.ID
-        applyEfforts(model, runtimeModel)
-      })
-    }
+    editor.models.update(KIRO_PROVIDER_ID, catalogKey, (model) => applyEfforts(model, runtimeModel))
   }
-
-  applyProviderSettings(editor, state)
+  const known = new Set([...editor.get(KIRO_PROVIDER_ID)!.models.values()].map((model) => asString(model.modelID)))
+  for (const model of snapshot) {
+    if (known.has(model.modelId)) continue
+    editor.models.update(KIRO_PROVIDER_ID, model.modelId, (entry) => {
+      entry.name = model.name || model.modelId
+      entry.modelID = model.modelId as Model.ID
+      applyEfforts(entry, model)
+    })
+  }
 }
 
 function applyProviderSettings(

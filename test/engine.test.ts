@@ -2,6 +2,7 @@ import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { createKiroAcp, listModels } from "kiro-acp-ai-provider"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { providerEditor, setupServer } from "./helpers/server-harness"
+import { BUNDLED_KIRO_MODELS } from "../src/server/kiro-models"
 
 vi.mock("kiro-acp-ai-provider", () => ({ createKiroAcp: vi.fn(), listModels: vi.fn() }))
 
@@ -73,7 +74,6 @@ describe("engine provider settings", () => {
       provider.editor.update("kiro", (info) => {
         info.settings = { retained: true, contextWindows: { "model-a": 200_000 } }
       })
-      const originalModels = structuredClone(provider.records.get("kiro")!.models)
       server.transform(provider.editor)
       const settings = provider.records.get("kiro")!.provider.settings!
 
@@ -81,7 +81,7 @@ describe("engine provider settings", () => {
         retained: true, cwd: server.directory,
         engine: "v3", agent: "custom", mcpTimeout: 12, stall,
       })
-      expect(provider.records.get("kiro")!.models).toEqual(originalModels)
+      expect(provider.records.get("kiro")!.models.size).toBe(discovery === "empty" ? 0 : BUNDLED_KIRO_MODELS.length)
       await server.sdk(settings)
       expect(factory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         cwd: server.directory,
@@ -93,12 +93,12 @@ describe("engine provider settings", () => {
     },
   )
 
-  test("an explicit engine configures a provider without inventing catalog models", async () => {
+  test("an explicit engine configures the bundled provider before discovery", async () => {
     const server = await setupServer({ engine: "v3", discover: false })
     const provider = providerEditor()
     server.transform(provider.editor)
 
-    expect(provider.records.get("kiro")!.models.size).toBe(0)
+    expect(provider.records.get("kiro")!.models.size).toBe(BUNDLED_KIRO_MODELS.length)
     const settings = provider.records.get("kiro")!.provider.settings!
     expect(settings).toMatchObject({ engine: "v3", cwd: server.directory, agent: "opencode", mcpTimeout: 45 })
     expect(settings).not.toHaveProperty("contextWindows")

@@ -2,6 +2,7 @@ import { ACPClient, createKiroAcp, listModels } from "kiro-acp-ai-provider"
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { afterEach, expect, test, vi } from "vitest"
 import { flush, providerEditor, setupServer } from "./helpers/server-harness"
+import { BUNDLED_KIRO_MODELS } from "../src/server/kiro-models"
 
 vi.mock("kiro-acp-ai-provider", () => ({
   ACPClient: class {
@@ -55,7 +56,7 @@ test("a cold catalog has a route before the default-engine probe or discovery fi
   expect(catalog.records.get("kiro")!.provider.package).toBe("aisdk:kiro-acp-ai-provider")
 })
 
-test.each(["disabled", "failed", "empty"])("a status-capable SDK keeps catalog routes when discovery is %s", async (mode) => {
+test.each(["disabled", "failed", "empty"])("a status-capable SDK applies bundled and account routes when discovery is %s", async (mode) => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   vi.mocked(listModels).mockReset()
   if (mode === "failed") vi.mocked(listModels).mockRejectedValue(new Error("discovery unavailable"))
@@ -63,9 +64,8 @@ test.each(["disabled", "failed", "empty"])("a status-capable SDK keeps catalog r
   const server = await setupServer({ discover: mode !== "disabled" })
   const catalog = providerEditor()
   catalog.editor.models.update("kiro", "claude-haiku-5.5", () => {})
-  const before = structuredClone(catalog.records.get("kiro")!.models)
   server.transform(catalog.editor)
-  expect(catalog.records.get("kiro")!.models).toEqual(before)
+  expect([...catalog.records.get("kiro")!.models.keys()]).toEqual(mode === "empty" ? [] : BUNDLED_KIRO_MODELS.map((model) => model.id))
   expect(catalog.records.get("kiro")!.provider.package).toBe("aisdk:kiro-acp-ai-provider")
   expect(catalog.records.get("kiro")!.provider.integrationID).toBe("kiro")
   expect(catalog.records.get("kiro")!.provider.settings).not.toHaveProperty("engine")
