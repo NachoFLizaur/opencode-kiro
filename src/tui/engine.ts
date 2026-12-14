@@ -1,10 +1,17 @@
-import type { LogoutContext, IntegrationUpdatedEvent } from "./logout.js"
+import type { LogoutLocation } from "./logout.js"
+import { ENGINE_RPC } from "../engine-rpc.js"
 
-type EngineContext = Pick<LogoutContext, "location" | "data"> & {
+interface EngineContext {
+  readonly location?: LogoutLocation
+  readonly data?: { readonly location?: { default?(): LogoutLocation } }
+  readonly client?: { rpc?: (definition: typeof ENGINE_RPC) => {
+    status(input: object, options: { location?: LogoutLocation; signal: AbortSignal }): Promise<unknown>
+    events: { on(name: "changed", handler: (event: { data: unknown; location?: LogoutLocation }) => void, options: { signal: AbortSignal }): () => void }
+  } }
   readonly ui: { readonly toast?: { show(options: { title: string; message: string; variant: "info" | "warning"; duration: number }): void } }
 }
 
-/** Accept only ready SDK metadata; malformed or old-SDK data never becomes an active-engine notice. */
+/** Accept only ready SDK status; malformed or old-SDK data never becomes an active-engine notice. */
 export function engineNotice(value: unknown): { message: string; variant: "info" | "warning" } | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const status = value as Record<string, unknown>
@@ -15,28 +22,35 @@ export function engineNotice(value: unknown): { message: string; variant: "info"
     variant: fallback ? "warning" : "info" }
 }
 
-/** Refresh location metadata before showing each changed engine once; missing toast API or disposal disables notices. */
+/** Subscribe before reading status; notices never refresh routing, and abort/disposal suppress late responses. */
 export function createEngineWatcher(context: EngineContext) {
   let disposed = false
   let previous: string | undefined
-  let chain = Promise.resolve()
-  const handle = (event: IntegrationUpdatedEvent): void => {
-    if (disposed || typeof context.ui.toast?.show !== "function") return
-    const location = event.location ?? context.location
-    if (context.location && location && (context.location.directory !== location.directory ||
-      context.location.workspaceID !== location.workspaceID)) return
-    chain = chain.then(async () => {
-      if (disposed) return
-      const data = context.data.location.integration
-      data.invalidate(location)
-      await data.sync(location)
-      if (disposed) return
-      const status = data.list(location)?.find((integration) => integration.id === "kiro")?.metadata?.kiroEngine
-      const notice = engineNotice(status)
-      if (!notice || previous === notice.message) return
-      previous = notice.message
-      context.ui.toast!.show({ title: "Kiro", ...notice, duration: notice.variant === "warning" ? 10_000 : 5_000 })
-    }).catch(() => {})
+  let version = 0
+  const abort = new AbortController()
+  let unsubscribe: (() => void) | undefined
+  const show = (status: unknown): void => {
+    if (disposed) return
+    const notice = engineNotice(status)
+    if (!notice || previous === notice.message) return
+    previous = notice.message
+    context.ui.toast?.show({ title: "Kiro", ...notice, duration: notice.variant === "warning" ? 10_000 : 5_000 })
   }
-  return { handle, dispose: () => { disposed = true } }
+  if (typeof context.client?.rpc === "function" && typeof context.ui.toast?.show === "function") {
+    try {
+      const location = context.location ?? context.data?.location?.default?.()
+      const rpc = context.client.rpc(ENGINE_RPC)
+      unsubscribe = rpc.events.on("changed", (event) => {
+        if (!location || !event.location || event.location.directory !== location.directory ||
+          event.location.workspaceID !== location.workspaceID) return
+        version++
+        show(event.data)
+      }, { signal: abort.signal })
+      const queriedVersion = version
+      void rpc.status({}, { location, signal: abort.signal }).then((status) => {
+        if (version === queriedVersion) show(status)
+      }).catch(() => {})
+    } catch {}
+  }
+  return { dispose: () => { disposed = true; abort.abort(); unsubscribe?.() } }
 }

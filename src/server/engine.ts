@@ -1,5 +1,6 @@
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
+import { ENGINE_RPC } from "../engine-rpc.js"
 
 export interface EngineStatus {
   engine: "v2" | "v3"
@@ -8,18 +9,30 @@ export interface EngineStatus {
   fallbackReason?: string
 }
 
-/** Publish ready status once per change; cleanup disables late reports before metadata mutation. */
+/** Report once per change through logs/RPC only; disposal disables notices, never reloads provider definitions. */
 export function createEngineReporter(context: Plugin.Context) {
   let current: EngineStatus | undefined
   let disposed = false
+  let emit: ((status: EngineStatus) => Promise<void>) | undefined
   return {
     read: () => current,
-    dispose: () => { disposed = true },
+    dispose: () => { disposed = true; emit = undefined },
+    async register(): Promise<() => Promise<void>> {
+      if (typeof context.rpc?.register !== "function") return async () => {}
+      try {
+        const registration = await context.rpc.register(ENGINE_RPC, { status: async () => current ?? null })
+        if (!disposed) emit = (status) => registration.events.emit("changed", { ...status })
+        return async () => { emit = undefined; await registration.dispose() }
+      } catch (error) {
+        console.error("[opencode-kiro] engine notices unavailable; using the server log", error)
+        return async () => {}
+      }
+    },
     report(status: EngineStatus | undefined) {
       if (disposed || !status || JSON.stringify(status) === JSON.stringify(current)) return
       current = status
       console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
-      void context.integration.reload().catch(() => {})
+      void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
     },
   }
 }
@@ -45,13 +58,6 @@ export function observeEngineModel<T>(model: T, provider: KiroACPProvider, repor
   })
 }
 
-/** Preserve other integration metadata while publishing the last ready engine for the TUI. */
-export function writeEngineStatus(ref: { id: string; name: string }, status: EngineStatus | undefined): void {
-  if (!status) return
-  const target = ref as typeof ref & { metadata?: Record<string, unknown> }
-  target.metadata = { ...target.metadata, kiroEngine: status }
-}
-
 /** Read only ready, validated SDK status; an older SDK or unstarted client yields no active-engine claim. */
 export function readEngineStatus(provider: KiroACPProvider): EngineStatus | undefined {
   if (typeof provider.getClient !== "function") return undefined
@@ -62,6 +68,17 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     (status.selection !== "default" && status.selection !== "explicit")) return undefined
   return { engine: status.engine, selection: status.selection, ready: true,
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
+}
+
+/** Detect the engine integration before registering routes; absent APIs preserve the legacy SDK's catalog contract. */
+export async function supportsEngineStatus(): Promise<boolean> {
+  try {
+    const sdk = await import("kiro-acp-ai-provider")
+    return "ACPClient" in sdk && typeof sdk.ACPClient === "function" &&
+      typeof (sdk.ACPClient.prototype as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
+  } catch {
+    return false
+  }
 }
 
 /** Resolve discovery without a prompt; explicit engines bypass the probe, old SDKs retain their default. */

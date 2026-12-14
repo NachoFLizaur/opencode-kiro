@@ -96,13 +96,11 @@ const SETTINGS_ALLOWLIST = [
   "cwd",
   "model",
   "agent",
-  "trustAllTools",
   "agentPrompt",
   "env",
   "clientInfo",
   "sessionId",
   "contextWindow",
-  "contextWindows",
   "mcpTimeout",
   "stall",
   "engine",
@@ -219,8 +217,13 @@ export async function registerAisdkHook(
         // (override, then per-model, then provider-level) handles the
         // settings-level efforts, so no further fallback is needed here.
         const effort = typeof event.options.effort === "string" ? event.options.effort : undefined
-        const overrides =
-          effort === undefined ? undefined : ({ effort } satisfies Pick<KiroACPModelOverrides, "effort">)
+        // Read the host limit before model creation; invalid/unknown values preserve the SDK's window default.
+        const window = event.model.limit?.context
+        const contextWindow = typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined
+        const overrides: KiroACPModelOverrides | undefined = effort === undefined && contextWindow === undefined ? undefined : {
+          ...(effort === undefined ? {} : { effort }),
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+        }
         // String(...) coercion local to this module on purpose: the branded
         // Model.ID reads as a plain string at runtime, and discovery.ts's
         // asString helper is private (non-exported).

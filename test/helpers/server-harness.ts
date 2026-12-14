@@ -154,6 +154,13 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       await hook(event)
       return event.sdk
     },
+    async language(sdk: unknown, context: number | undefined, options: Record<string, unknown> = {}) {
+      const event = { model: { modelID: "model-a", limit: { context } }, sdk, options, language: undefined as unknown }
+      const hook = sdkHooks.get("language")
+      if (hook === undefined) throw new Error("language hook not registered")
+      await hook(event)
+      return event.language
+    },
     credentialChanged() {
       for (const stream of streams) stream.push({ type: "credential.updated", data: {} })
     },

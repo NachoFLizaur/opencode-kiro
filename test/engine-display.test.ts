@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { afterEach, expect, test, vi } from "vitest"
-import { createEngineReporter, observeEngineModel, writeEngineStatus, type EngineStatus } from "../src/server/engine"
+import { createEngineReporter, observeEngineModel, type EngineStatus } from "../src/server/engine"
 import { createEngineWatcher, engineNotice } from "../src/tui/engine"
 
 afterEach(() => vi.restoreAllMocks())
@@ -9,7 +9,7 @@ afterEach(() => vi.restoreAllMocks())
 const fallback: EngineStatus = { engine: "v2", selection: "default", ready: true, fallbackReason: "--workspace-trust rejected" }
 const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }
 
-test("logs and publishes active engine and cause once; disposal blocks late reports", () => {
+test("logs and retains active engine without reloading integrations; disposal blocks late reports", () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
   const reload = vi.fn(async () => {})
   const reporter = createEngineReporter({ integration: { reload } } as unknown as Plugin.Context)
@@ -17,14 +17,12 @@ test("logs and publishes active engine and cause once; disposal blocks late repo
   reporter.report(fallback)
   reporter.report({ ...fallback })
   expect(log).toHaveBeenCalledExactlyOnceWith("[opencode-kiro] active engine: v2 (default); fallback: --workspace-trust rejected")
-  expect(reload).toHaveBeenCalledOnce()
-  const ref = { id: "kiro", name: "Kiro", metadata: { retained: 1, kiroLoggedOut: { stage: "suspected" } } }
-  writeEngineStatus(ref, reporter.read())
-  expect(ref.metadata).toEqual({ retained: 1, kiroLoggedOut: { stage: "suspected" }, kiroEngine: fallback })
+  expect(reload).not.toHaveBeenCalled()
+  expect(reporter.read()).toEqual(fallback)
   reporter.dispose()
   reporter.report({ engine: "v3", selection: "explicit", ready: true })
   expect(reporter.read()).toEqual(fallback)
-  expect(reload).toHaveBeenCalledOnce()
+  expect(reload).not.toHaveBeenCalled()
 })
 
 test.each(["doStream", "doGenerate"] as const)("reports after %s startup, preserving receiver and result", async (method) => {
@@ -66,43 +64,37 @@ test.each([undefined, {}, { ...fallback, ready: false }, { ...fallback, engine: 
   "does not show malformed or unready status %j", (status) => expect(engineNotice(status)).toBeUndefined(),
 )
 
-test("TUI shows a warning toast for fallback, an info toast for v3, and deduplicates refreshes", async () => {
-  let status: EngineStatus = fallback
+test("TUI shows RPC status and updates without refreshing integrations or providers", async () => {
+  let listener!: (event: { data: unknown; location?: { directory: string } }) => void
   const show = vi.fn()
-  const invalidate = vi.fn()
-  const sync = vi.fn(async () => {})
+  const unsubscribe = vi.fn()
+  const status = vi.fn(async () => fallback)
+  const on = vi.fn((_name: "changed", handler: typeof listener) => { listener = handler; return unsubscribe })
   const watcher = createEngineWatcher({ location: { directory: "/project" }, ui: { toast: { show } },
-    data: { location: { integration: { invalidate, sync, list: () => [{ id: "kiro", connections: [], metadata: { kiroEngine: status } }] } } } })
-  watcher.handle({})
-  watcher.handle({})
+    client: { rpc: () => ({ status, events: { on } }) } })
   await flush()
   expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", message: "Engine v2 (default); fallback: --workspace-trust rejected", variant: "warning", duration: 10_000 })
-  status = { engine: "v3", ready: true, selection: "explicit" }
-  watcher.handle({ location: { directory: "/other" } })
-  await flush()
+  listener({ location: { directory: "/project" }, data: fallback })
+  listener({ location: { directory: "/other" }, data: { engine: "v3", ready: true, selection: "explicit" } })
   expect(show).toHaveBeenCalledOnce()
-  watcher.handle({})
-  await flush()
+  listener({ location: { directory: "/project" }, data: { engine: "v3", ready: true, selection: "explicit" } })
   expect(show).toHaveBeenLastCalledWith({ title: "Kiro", message: "Engine v3 (explicit)", variant: "info", duration: 5_000 })
-  expect(invalidate).toHaveBeenCalledWith({ directory: "/project" })
-  expect(sync).toHaveBeenCalledTimes(3)
+  expect(status).toHaveBeenCalledExactlyOnceWith({}, { location: { directory: "/project" }, signal: expect.any(AbortSignal) })
   watcher.dispose()
-  watcher.handle({})
+  listener({ location: { directory: "/project" }, data: fallback })
   await flush()
   expect(show).toHaveBeenCalledTimes(2)
+  expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
-test("disposing during metadata sync suppresses a late toast", async () => {
-  let resolve!: () => void
+test("disposing during the RPC query suppresses a late toast", async () => {
+  let resolve!: (value: unknown) => void
   const show = vi.fn()
-  const watcher = createEngineWatcher({ location: undefined, ui: { toast: { show } }, data: { location: { integration: {
-    invalidate() {}, sync: () => new Promise<void>((done) => { resolve = done }),
-    list: () => [{ id: "kiro", connections: [], metadata: { kiroEngine: fallback } }],
-  } } } })
-  watcher.handle({})
-  await flush()
+  const watcher = createEngineWatcher({ location: { directory: "/project" }, ui: { toast: { show } }, client: { rpc: () => ({
+    status: () => new Promise<unknown>((done) => { resolve = done }), events: { on: () => () => {} },
+  }) } })
   watcher.dispose()
-  resolve()
+  resolve(fallback)
   await flush()
   expect(show).not.toHaveBeenCalled()
 })

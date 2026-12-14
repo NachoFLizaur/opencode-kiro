@@ -78,16 +78,17 @@ describe("engine provider settings", () => {
       const settings = provider.records.get("kiro")!.provider.settings!
 
       expect(settings).toEqual({
-        retained: true, contextWindows: { "model-a": 200_000 }, cwd: server.directory,
-        engine: "v3", agent: "custom", trustAllTools: true, mcpTimeout: 12, stall,
+        retained: true, cwd: server.directory,
+        engine: "v3", agent: "custom", mcpTimeout: 12, stall,
       })
       expect(provider.records.get("kiro")!.models).toEqual(originalModels)
       await server.sdk(settings)
       expect(factory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        contextWindows: { "model-a": 200_000 }, cwd: server.directory,
-        engine: "v3", agent: "custom", trustAllTools: true, mcpTimeout: 12, stall,
+        cwd: server.directory,
+        engine: "v3", agent: "custom", mcpTimeout: 12, stall,
       }))
       expect(factory.mock.calls[0]![0]).not.toHaveProperty("retained")
+      expect(factory.mock.calls[0]![0]).not.toHaveProperty("contextWindows")
       if (discovery === "disabled") expect(models).not.toHaveBeenCalled()
     },
   )

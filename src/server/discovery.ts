@@ -14,7 +14,7 @@
 import type { Integration, Model, Plugin } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
-import { resolveDiscoveryEngine, type EngineStatus } from "./engine.js"
+import { resolveDiscoveryEngine, supportsEngineStatus, type EngineStatus } from "./engine.js"
 import { isEngineRefusal } from "./retry.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
@@ -38,8 +38,8 @@ function asString(value: unknown): string {
 }
 
 // resolved plugin options (defaults applied by src/server.ts `resolveOptions`).
-// `trustAllTools` stays hardcoded and `cwd` is not an
-// option by design: the per-location `integration.list().location.directory`
+// Configured-agent permissions belong to the SDK, without blanket tool trust.
+// `cwd` is not an option: the per-location `integration.list().location.directory`
 // derivation is strictly better than a user-supplied path.
 //
 // `stall` mirrors the SDK's `KiroACPProviderSettings.stall` (stall watchdog:
@@ -69,6 +69,7 @@ export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
   reportEngine?: (status: EngineStatus) => void
+  routeBeforeDiscovery?: boolean
   snapshot: readonly ModelWithEfforts[] | undefined
   generation: number
   inflight: Promise<void> | undefined
@@ -178,7 +179,7 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
   const snapshot = state.snapshot
   if (snapshot === undefined || snapshot.length === 0) {
-    if (state.options.engine !== undefined) applyProviderSettings(editor, state)
+    if (state.routeBeforeDiscovery || state.options.engine !== undefined) applyProviderSettings(editor, state)
     return
   }
 
@@ -190,8 +191,6 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
   const record: ProviderRecord = editor.get(KIRO_PROVIDER_ID)
   const rich = record !== undefined && record.models.size > 0
 
-  const contextWindows: Record<string, number> = {}
-
   if (rich) {
     // snapshot the entries first: removal mutates the underlying map
     for (const [catalogKey, catalogModel] of Array.from(record.models.entries())) {
@@ -202,7 +201,6 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
       }
       editor.models.update(KIRO_PROVIDER_ID, catalogKey, (model) => {
         applyEfforts(model, runtimeModel)
-        if (model.limit.context > 0) contextWindows[asString(model.modelID)] = model.limit.context
       })
     }
   } else {
@@ -213,32 +211,29 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
         model.name = runtimeModel.name || runtimeModel.modelId
         model.modelID = runtimeModel.modelId as Model.ID
         applyEfforts(model, runtimeModel)
-        if (model.limit.context > 0) contextWindows[asString(model.modelID)] = model.limit.context
       })
     }
   }
 
-  applyProviderSettings(editor, state, contextWindows)
+  applyProviderSettings(editor, state)
 }
 
 function applyProviderSettings(
   editor: ProviderEditor,
   state: DiscoveryState,
-  contextWindows?: Record<string, number>,
 ): void {
   editor.update(KIRO_PROVIDER_ID, (provider: MutableProvider) => {
+    const { contextWindows: _windowMap, trustAllTools: _blanketTrust, ...settings } = provider.settings ?? {}
     provider.name = KIRO_INTEGRATION_NAME
     provider.integrationID = KIRO_INTEGRATION_ID as Integration.ID
     provider.package = KIRO_PROVIDER_PACKAGE
     provider.settings = {
-      ...provider.settings,
+      ...settings,
       cwd: state.cwd,
       agent: state.options.agent,
-      trustAllTools: true, // intentionally not exposed as a plugin option
       mcpTimeout: state.options.mcpTimeout,
       ...(state.options.engine !== undefined ? { engine: state.options.engine } : {}),
       ...(state.options.stall !== undefined ? { stall: state.options.stall } : {}),
-      ...(contextWindows !== undefined ? { contextWindows } : {}),
     }
   })
 }
@@ -467,6 +462,7 @@ export async function registerDiscovery(
     cwd: location.directory,
     options,
     reportEngine,
+    routeBeforeDiscovery: await supportsEngineStatus(),
     snapshot: undefined,
     generation: 0,
     inflight: undefined,

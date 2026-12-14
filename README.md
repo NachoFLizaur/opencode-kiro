@@ -15,7 +15,8 @@ The plugin supplies:
   with a minimal self-registration fallback when models.dev supplies no Kiro models
 - **Provider ownership**: an AISDK hook constructs the provider from
   [`kiro-acp-ai-provider`](https://www.npmjs.com/package/kiro-acp-ai-provider) with the
-  right options (`cwd`, `agent`, `trustAllTools`, `mcpTimeout`, `stall`, `contextWindows`)
+  right options (`cwd`, `agent`, `mcpTimeout`, `stall`) and per-model
+  context-window overrides
 - **TUI credits display**: a live Kiro credits box in the sidebar and a compact
   credits chip in the prompt footer row beside the host cost/context display, both
   styled with the host's active theme tokens - discovered from the package's `./tui`
@@ -175,6 +176,19 @@ it as a fallback for kiro-cli installations that cannot run v3.
   not repeated. This is not a permanent status line or a transcript message;
   the full reason remains in the server log. With discovery disabled, status is
   reported after the first request that starts the provider's main client.
+
+Engine notices use read-only RPC and never reload integration or provider
+definitions. With the status-capable SDK, the plugin binds its provider route and
+settings before discovery, so an already listed catalog model does not wait for
+the engine probe or model-listing result to become routable. Discovery enriches
+that catalog separately. Older SDKs retain their existing discovery behavior.
+
+The plugin does not pass `trustAllTools` on either engine. With the required SDK,
+the configured agent uses the SDK's own-bridge one-time approval policy, including
+when the default falls back to v2. The flag is unnecessary with an agent on v2 and
+has no effect on v3, so omitting it avoids the v3 ignored-option warning. This
+permission behavior requires the newer SDK described above; the published 3.3.2
+release has a different legacy approval policy.
 
 To force v2, for example:
 
@@ -464,9 +478,9 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   from `kiro-acp-ai-provider` with the plugin-supplied settings (identifying itself to
   kiro-cli as `opencode-kiro`) and sets it as the event's SDK, so the Kiro provider is
   always plugin-owned; one instance is cached per distinct settings and shared across
-  effort variants. The `language` hook applies the selected effort per request. The
-  settings relay each model's context window into the SDK's `contextWindows` map keyed
-  by model ID.
+  effort variants. The `language` hook applies each model's positive context limit
+  and selected effort as per-model overrides, so discovery cannot split the provider
+  cache by changing a context-window map.
 - **Effort carrier (`settings.effort`)**: OpenCode overlays the
   selected variant's `settings` onto the model's `settings` and hands them to the
   plugin's `aisdk` hooks as `event.options`; the `language` hook reads

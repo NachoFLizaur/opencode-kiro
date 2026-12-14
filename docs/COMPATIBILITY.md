@@ -70,8 +70,12 @@ process naming the cause. Explicit v2 forces v2; explicit v3 refuses with the na
 cause when it cannot run, rather than falling back. Compatibility refusals and
 agent-mode policy errors are not retried.
 
-The active engine and fallback reason are logged and passed through integration
-metadata to the TUI. OpenCode 2.5.1's `ui.toast.show` supports an informational
+The active engine and fallback reason are logged and sent through read-only RPC
+to the TUI, without reloading integration or provider definitions. With the
+status-capable SDK, the provider route and settings are bound before discovery;
+already listed catalog models do not wait for the engine probe or model listing
+to become routable. Older SDKs retain their existing discovery behavior.
+OpenCode 2.5.1's `ui.toast.show` supports an informational
 5-second engine toast or a 10-second fallback warning. Unchanged status is not
 repeated; this is not a permanent status line or a transcript message. The full
 reason remains in the server log. With discovery disabled, the main client's
@@ -84,6 +88,13 @@ The committed SDK pin remains `3.3.2`, with no version or lockfile change. That
 published version ignores `engine`, keeps its default v2, and has neither new
 API. Release and adopt the compatible SDK in a follow-up dependency update before
 shipping these features through a normal plugin install.
+
+The plugin omits `trustAllTools` for the default, explicit v3 and explicit v2.
+In the required SDK, that flag has no effect with a configured agent on v2, and
+the SDK's own-bridge one-time approvals also apply after automatic v2 fallback.
+Omitting the flag changes no configured-agent permission behavior there and avoids
+the v3 ignored-option warning. Published 3.3.2 has a different legacy approval
+policy; it is not the reference for this permission behavior.
 
 SDK-originated tool cancellation uses `execute.before` / `execute.after` call IDs
 to interrupt the owning OpenCode session with `session.interrupt`. OpenCode 2.5.1

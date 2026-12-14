@@ -97,8 +97,9 @@ const plugin: Plugin.Plugin = {
     })
 
     try {
+      state.disposers.push(await engine.register())
       state.disposers.push(
-        await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated(), engine.read),
+        await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated()),
       )
       state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report))
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
