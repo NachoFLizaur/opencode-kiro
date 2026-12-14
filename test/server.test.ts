@@ -3698,7 +3698,7 @@ describe("retry safety net", () => {
     )
   })
 
-  test.each(messageCases)("does not apply the local $name when the SDK matcher returns false", async ({ error }) => {
+  test.each(messageCases)("login text remains terminal when the SDK matcher declines the $name", async ({ error }) => {
     sdkMatcher.mockReturnValue(false)
     const guard = createRetryGuard({ loadMatcher: async () => sdkMatcher })
     const proposed = Object.freeze({ retry: true as const, delay: 4_321 })
@@ -3707,12 +3707,11 @@ describe("retry safety net", () => {
     await expect(guard.decide(input)).resolves.toBeUndefined()
 
     expect(sdkMatcher).toHaveBeenCalledExactlyOnceWith(error)
-    expect(input.decision).toBe(proposed)
-    expect(input.decision).toEqual({ retry: true, delay: 4_321 })
+    expect(input.decision).toEqual({ retry: false })
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  test("a throwing SDK matcher leaves the host decision untouched without applying the local phrases", async () => {
+  test("a throwing SDK matcher cannot override the local login refusal", async () => {
     sdkMatcher.mockImplementation(() => {
       throw new Error("classification failed")
     })
@@ -3723,8 +3722,7 @@ describe("retry safety net", () => {
     await expect(guard.decide(input)).resolves.toBeUndefined()
 
     expect(sdkMatcher).toHaveBeenCalledExactlyOnceWith(input.error)
-    expect(input.decision).toBe(proposed)
-    expect(input.decision).toEqual({ retry: true, delay: 4_321 })
+    expect(input.decision).toEqual({ retry: false })
     expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
       "[opencode-kiro] retry guard could not classify the error: classification failed",
     )

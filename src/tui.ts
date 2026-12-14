@@ -24,7 +24,7 @@ import type { JSX } from "@opentui/solid"
 import type { CreditThemeTokens } from "./tui/credits-box-view.js"
 import type { SessionCredits } from "./tui/credits.js"
 import { createLogoutWatcher } from "./tui/logout.js"
-import { createEngineWatcher } from "./tui/engine.js"
+import { createEngineWatcher, createStartupWatcher } from "./tui/engine.js"
 import {
   clear,
   createTransientStore,
@@ -126,9 +126,11 @@ const plugin: Plugin.Definition = {
     // throws. The watcher is disposed before its listener so in-flight work stops first.
     const logout = createLogoutWatcher(context)
     const engine = createEngineWatcher(context)
+    const startup = createStartupWatcher(context)
     disposers.push(context.data.on("integration.updated", logout.handle))
     disposers.push(logout.dispose)
     disposers.push(engine.dispose)
+    disposers.push(startup.dispose)
 
     // Render-path data assembly (views stay presentation-only): every fresh durable read
     // reconciles the transient store first, so durable state stays authoritative and

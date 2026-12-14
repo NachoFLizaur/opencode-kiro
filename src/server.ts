@@ -12,6 +12,8 @@ import { registerAuth } from "./server/auth.js"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions, registerDiscovery } from "./server/discovery.js"
 import { registerInterruptCancellation } from "./server/interrupt.js"
 import { createEngineReporter } from "./server/engine.js"
+import { createStartupQueue } from "./server/startup.js"
+import { createStartupReporter } from "./server/startup-notice.js"
 import { registerToolCancellation } from "./server/tool-cancellation.js"
 import { buildCleanup, createServerState } from "./server/lifecycle.js"
 import { createLogoutDetector, registerLogoutDetector } from "./server/logout.js"
@@ -90,25 +92,28 @@ const plugin: Plugin.Plugin = {
     const options = resolveOptions((context.options ?? {}) as Record<string, unknown>)
     const state = createServerState()
     const engine = createEngineReporter(context)
+    const startupNotice = createStartupReporter(context)
+    const startup = createStartupQueue(startupNotice.report)
     const disposeState = buildCleanup(state)
-    const cleanup = () => { engine.dispose(); return disposeState() }
+    const cleanup = () => { startupNotice.dispose(); startup.dispose(); engine.dispose(); return disposeState() }
     const logoutDetector = createLogoutDetector(state.logout, {
       reload: () => context.integration.reload(),
     })
 
     try {
       state.disposers.push(await engine.register())
+      state.disposers.push(await startupNotice.register())
       state.disposers.push(
         await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated()),
       )
-      state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report))
+      state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report, startup.update))
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
       state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
       state.disposers.push(await registerToolCancellation(context, state.aisdk))
       state.disposers.push(await registerAisdkHook(context, state.aisdk, options, engine.report, (id) => {
         const snapshot = state.discovery.state?.snapshot
         return snapshot === undefined || snapshot.some((model) => model.modelId === id)
-      }))
+      }, startup))
       state.disposers.push(registerInterruptCancellation(context, state.aisdk))
     } catch (error) {
       await Promise.resolve(cleanup()).catch(() => {})

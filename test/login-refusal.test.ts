@@ -1,0 +1,33 @@
+import { afterEach, expect, test, vi } from "vitest"
+import { createRetryGuard, isNotLoggedInMessage, type RetryInput } from "../src/server/retry"
+import { LOGGED_OUT_MESSAGES } from "./helpers/login-messages"
+
+afterEach(() => vi.restoreAllMocks())
+
+test.each(LOGGED_OUT_MESSAGES)("stable login text is recognized as a string and host error: %s", (message) => {
+  expect(isNotLoggedInMessage(message)).toBe(true)
+  expect(isNotLoggedInMessage({ type: "unknown", message })).toBe(true)
+})
+
+test.each(LOGGED_OUT_MESSAGES)("login text refuses retries even when SDK classification is false or unavailable: %s", async (message) => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  for (const mode of ["false", "throw", "import failure"]) {
+    const loadMatcher = async () => {
+      if (mode === "import failure") throw new Error("SDK import unavailable")
+      return () => { if (mode === "throw") throw new Error("SDK classification unavailable"); return false }
+    }
+    const input: RetryInput = { error: { type: "unknown", message }, decision: { retry: true, delay: 1_000 } }
+    await createRetryGuard({ loadMatcher }).decide(input)
+    expect(input.decision).toEqual({ retry: false })
+  }
+})
+
+test.each(["Already logged in", "Not logging in", "Service temporarily unavailable", "Kiro engine is not ready"])(
+  "unrelated text retains the host retry decision: %s", async (message) => {
+    expect(isNotLoggedInMessage(message)).toBe(false)
+    const decision = { retry: true as const, delay: 1_000 }
+    const input: RetryInput = { error: { type: "unknown", message }, decision }
+    await createRetryGuard({ loadMatcher: async () => () => false }).decide(input)
+    expect(input.decision).toBe(decision)
+  },
+)

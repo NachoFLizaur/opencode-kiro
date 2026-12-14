@@ -97,15 +97,16 @@ export async function flush() {
   for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-export async function setupServer(options: Record<string, unknown> = {}, directory = "/project") {
+export async function setupServer(options: Record<string, unknown> = {}, directory = "/project", rpc?: Plugin.Context["rpc"], connection: unknown = { integrationID: "kiro" }) {
   const streams: Array<ReturnType<typeof eventStream>> = []
   const sdkHooks = new Map<string, (event: unknown) => unknown>()
   let transform: ((editor: ProviderEditor) => void) | undefined
   const dispose = async () => {}
-  const active = vi.fn(async () => ({ integrationID: "kiro" }))
+  const active = vi.fn(async () => connection)
   const reload = vi.fn(async () => {})
   const raw = {
     options,
+    ...(rpc ? { rpc } : {}),
     integration: {
       transform: vi.fn(async () => ({ dispose })),
       list: vi.fn(async () => ({ location: { directory } })),
@@ -161,8 +162,8 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       await hook(event)
       return event.language
     },
-    credentialChanged() {
-      for (const stream of streams) stream.push({ type: "credential.updated", data: {} })
+    credentialChanged(integrationID = "kiro") {
+      for (const stream of streams) stream.push({ type: "credential.updated", data: { integrationID } })
     },
   }
 }

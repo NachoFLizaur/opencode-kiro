@@ -1,0 +1,169 @@
+import type { KiroACPProvider } from "kiro-acp-ai-provider"
+
+export type StartupState = { kind: "pending"; nonFinalFailure?: boolean } | { kind: "ready"; models?: readonly { modelId: string }[] } |
+  { kind: "failed"; error: unknown } | { kind: "invalidated" }
+
+const WAIT_MS = 60_000
+const timeout = () => new Error("Kiro did not become ready within 60 seconds; this message was not sent. Check Kiro sign-in and engine availability, then retry.")
+const cancelled = () => new DOMException("Kiro startup was cancelled", "AbortError")
+type Language = ReturnType<KiroACPProvider["languageModel"]>
+type Waiter = { resume(): void; reject(error: unknown): void }
+
+/** At admission, recheck state/cancellation/deadline; a prior transient reply permits SDK validation at the wait bound.
+ * No reply times out; terminal failure, invalidation and disposal disable fallback, while published membership remains authoritative. */
+export function createStartupQueue(notice: (waiting: boolean) => void = () => {}) {
+  let state: StartupState = { kind: "pending" }
+  let nonFinalAnswer = false
+  let disposed = false
+  let shown = false
+  let visible = false
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined
+  const waiters = new Set<Waiter>()
+  const notify = (waiting: boolean) => { try { notice(waiting) } catch {} }
+  const quiet = () => {
+    if (waiters.size) return
+    clearTimeout(noticeTimer)
+    noticeTimer = undefined
+    if (visible) { visible = false; notify(false) }
+  }
+
+  function run<T>(id: string, signal: AbortSignal | undefined, action: () => PromiseLike<T>): Promise<T> {
+    const deadline = performance.now() + WAIT_MS
+    return new Promise<T>((resolve, reject) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const cleanup = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener("abort", abort)
+        waiters.delete(waiter)
+        quiet()
+      }
+      const fail = (error: unknown) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(error)
+      }
+      const abort = () => fail(signal?.reason ?? cancelled())
+      const waiter: Waiter = {
+        reject: fail,
+        resume() {
+          if (settled) return
+          if (disposed) return fail(cancelled())
+          if (signal?.aborted) return abort()
+          if (state.kind === "failed") return fail(state.error)
+          if (state.kind === "invalidated") return fail(cancelled())
+          const expired = performance.now() >= deadline
+          const fallback = nonFinalAnswer && (state.kind === "pending" || state.models === undefined)
+          if (expired && !fallback) return fail(timeout())
+          if (state.kind === "pending" && !expired) return
+          if (state.kind === "ready" && state.models && !state.models.some((model) => model.modelId === id)) {
+            return fail(new Error(`Kiro model "${id}" is not available for the connected account after discovery.`))
+          }
+          settled = true
+          cleanup()
+          try { Promise.resolve(action()).then(resolve, reject) } catch (error) { reject(error) }
+        },
+      }
+      waiters.add(waiter)
+      signal?.addEventListener("abort", abort, { once: true })
+      waiter.resume()
+      if (!settled) {
+        const expire = () => {
+          const remaining = deadline - performance.now()
+          if (remaining > 0) timer = setTimeout(expire, remaining)
+          else waiter.resume()
+        }
+        timer = setTimeout(expire, WAIT_MS)
+        if (!shown && noticeTimer === undefined) {
+          noticeTimer = setTimeout(() => {
+            noticeTimer = undefined
+            if (!disposed && waiters.size && state.kind === "pending") {
+              shown = true
+              visible = true
+              notify(true)
+            }
+          }, 1_000)
+        }
+      }
+    })
+  }
+
+  return {
+    update(next: StartupState) {
+      if (disposed) return
+      if (next.kind === "invalidated") {
+        nonFinalAnswer = false
+        for (const waiter of [...waiters]) waiter.reject(cancelled())
+        shown = false
+        state = { kind: "pending" }
+        return
+      }
+      if (next.kind === "pending" && state.kind !== "pending") shown = false
+      if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
+      if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
+      state = next
+      for (const waiter of [...waiters]) waiter.resume()
+    },
+    dispose() {
+      disposed = true
+      nonFinalAnswer = false
+      for (const waiter of [...waiters]) waiter.reject(cancelled())
+      quiet()
+    },
+    wrap<T>(model: T, id: string): T {
+      if (typeof model !== "object" || model === null) return model
+      if (!["doStream", "doGenerate"].some((key) => typeof Reflect.get(model, key) === "function")) return model
+      return new Proxy(model, {
+        get(target, key, receiver) {
+          const method = Reflect.get(target, key, receiver)
+          if (typeof method !== "function") return method
+          if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) =>
+            run(id, options.abortSignal, () => Reflect.apply(method, target, [options]))
+          if (key !== "doStream") return method
+          return async (options: Parameters<Language["doStream"]>[0]) => {
+            const abort = new AbortController()
+            const forward = () => abort.abort(options.abortSignal?.reason ?? cancelled())
+            const cleanup = () => options.abortSignal?.removeEventListener("abort", forward)
+            let reader: ReadableStreamDefaultReader | undefined
+            let acquiring: Promise<void> | undefined
+            // Zero prefetch keeps abandoned results dormant; first pull joins startup, reader cancellation aborts only this request.
+            const stream = new ReadableStream({
+              async pull(controller) {
+                try {
+                  if (!acquiring) {
+                    options.abortSignal?.addEventListener("abort", forward, { once: true })
+                    if (options.abortSignal?.aborted) forward()
+                    acquiring = run<Awaited<ReturnType<Language["doStream"]>>>(id, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])).then(async (result) => {
+                      if (abort.signal.aborted) { await result.stream.cancel(); return }
+                      reader = result.stream.getReader()
+                    })
+                  }
+                  await acquiring
+                  if (abort.signal.aborted) return
+                  const item = await reader!.read()
+                  if (abort.signal.aborted) return
+                  if (item.done) { cleanup(); reader!.releaseLock(); controller.close() }
+                  else controller.enqueue(item.value)
+                } catch (error) {
+                  cleanup()
+                  if (reader) {
+                    try { await reader.cancel(error) } catch {}
+                    try { reader.releaseLock() } catch {}
+                  }
+                  controller.error(error)
+                }
+              },
+              async cancel() {
+                abort.abort(cancelled())
+                cleanup()
+                if (reader) { try { await reader.cancel() } finally { reader.releaseLock() } }
+              },
+            }, { highWaterMark: 0 })
+            return { stream }
+          }
+        },
+      })
+    },
+  }
+}

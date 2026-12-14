@@ -23,8 +23,7 @@ import type { Plugin } from "@opencode/plugin"
 
 const LOG_PREFIX = "[opencode-kiro]"
 
-// the SDK's not-logged-in wording, mirrored here for the fallback path only;
-// the SDK matcher remains the source of truth when it loads
+// Retain older SDK login guidance alongside the stable CLI phrase checked below.
 const NOT_LOGGED_IN_PHRASES: readonly string[] = [
   "Not logged in. Run 'kiro-cli login'",
   "does not appear logged in",
@@ -45,6 +44,12 @@ const POLICY_CAUSES = new Set([
   "malformed own bridge status", "malformed tools notification", "foreign tool tag", "foreign tool permission requested", "unknown tool tag source",
   "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
 ])
+
+function isStartupRefusal(message: string): boolean {
+  return message.startsWith("Kiro did not become ready within 60 seconds; this message was not sent.") ||
+    message === "Kiro account changed during startup; retry this message." ||
+    (message.startsWith('Kiro model "') && message.endsWith('" is not available for the connected account after discovery.'))
+}
 
 function isPolicyRefusal(message: string): boolean {
   // Read the stable SDK budget prefix before retry; exhaustion must not start another host attempt.
@@ -83,7 +88,8 @@ export interface RetryGuard {
   decide(input: RetryInput): Promise<void>
 }
 
-/** local fallback: the same two phrases the SDK matcher knows, on a string or a `{ message }` value */
+/** Read text before retry/discovery decisions; a login phrase refuses retries even if SDK classification declines.
+ * Non-text errors bypass this backstop; it never invents the SDK's structured login marker. */
 export function isNotLoggedInMessage(value: unknown): boolean {
   const message =
     typeof value === "string"
@@ -91,7 +97,7 @@ export function isNotLoggedInMessage(value: unknown): boolean {
       : typeof value === "object" && value !== null
         ? (value as { message?: unknown }).message
         : undefined
-  return typeof message === "string" && NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase))
+  return typeof message === "string" && (/\bnot logged in\b/i.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
 }
 
 async function loadSdkMatcher(): Promise<NotLoggedInMatcher> {
@@ -135,14 +141,18 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
     async decide(input: RetryInput): Promise<void> {
       try {
         const error = input.error
-        if (typeof error?.message === "string" && (isPolicyRefusal(error.message) || isEngineRefusal(error.message))) {
+        if (typeof error?.message === "string" && (isPolicyRefusal(error.message) || isEngineRefusal(error.message) || isStartupRefusal(error.message))) {
           input.decision = { retry: false }
           return
         }
         const match = await resolveMatcher()
-        if (match(error)) input.decision = { retry: false }
+        try {
+          if (match(error)) input.decision = { retry: false }
+        } finally {
+          if (isNotLoggedInMessage(error)) input.decision = { retry: false }
+        }
       } catch (error) {
-        // the matcher itself failed on this value: leave the host's decision
+        // Keep any local login refusal already applied if SDK classification fails.
         console.error(`${LOG_PREFIX} retry guard could not classify the error: ${describeError(error)}`)
       }
     },

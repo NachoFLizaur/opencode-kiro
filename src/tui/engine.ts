@@ -1,5 +1,6 @@
 import type { LogoutLocation } from "./logout.js"
 import { ENGINE_RPC } from "../engine-rpc.js"
+import { STARTUP_RPC } from "../startup-rpc.js"
 
 interface EngineContext {
   readonly location?: LogoutLocation
@@ -53,4 +54,50 @@ export function createEngineWatcher(context: EngineContext) {
     } catch {}
   }
   return { dispose: () => { disposed = true; abort.abort(); unsubscribe?.() } }
+}
+
+interface StartupContext extends Omit<EngineContext, "client"> {
+  readonly client?: { rpc?: (definition: typeof ENGINE_RPC | typeof STARTUP_RPC) => {
+    status(input: object, options: { location?: LogoutLocation; signal: AbortSignal }): Promise<unknown>
+    events: { on(name: "changed", handler: (event: { data: unknown; location?: LogoutLocation }) => void, options: { signal: AbortSignal }): () => void }
+  } }
+}
+
+/** Subscribe before querying; location, revision and disposal checks suppress stale notices without clearing host toasts. */
+export function createStartupWatcher(context: StartupContext) {
+  let disposed = false
+  let waiting = false
+  let revision = 0
+  const abort = new AbortController()
+  let unsubscribe: (() => void) | undefined
+  const location = context.location ?? context.data?.location?.default?.()
+  const accept = (value: unknown) => {
+    if (disposed || typeof value !== "object" || value === null || typeof (value as { waiting?: unknown }).waiting !== "boolean") return
+    const next = (value as { waiting: boolean }).waiting
+    if (waiting === next) return
+    waiting = next
+    if (next) {
+      context.ui.toast?.show({ title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 3_000 })
+    } else {
+      const queried = revision
+      void context.client?.rpc?.(ENGINE_RPC).status({}, { location, signal: abort.signal }).then((status) => {
+        if (disposed || revision !== queried) return
+        const notice = engineNotice(status)
+        if (notice) context.ui.toast?.show({ title: "Kiro", ...notice, duration: notice.variant === "warning" ? 10_000 : 5_000 })
+      }).catch(() => {})
+    }
+  }
+  if (typeof context.client?.rpc === "function" && typeof context.ui.toast?.show === "function") {
+    try {
+      const rpc = context.client.rpc(STARTUP_RPC)
+      unsubscribe = rpc.events.on("changed", (event) => {
+        if (!location || !event.location || event.location.directory !== location.directory || event.location.workspaceID !== location.workspaceID) return
+        revision++
+        accept(event.data)
+      }, { signal: abort.signal })
+      const queried = revision
+      void rpc.status({}, { location, signal: abort.signal }).then((value) => { if (revision === queried) accept(value) }).catch(() => {})
+    } catch {}
+  }
+  return { dispose() { disposed = true; abort.abort(); unsubscribe?.() } }
 }

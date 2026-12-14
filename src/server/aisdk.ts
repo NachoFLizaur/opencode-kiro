@@ -59,6 +59,7 @@ type LanguageHookEvent = {
 // sanitized-settings key (per setup = per location, so the location component
 // of the cache key is implicit).
 export interface AisdkResources {
+  closed: boolean
   ownedSdks: Set<KiroACPProvider>
   cache: Map<string, KiroACPProvider>
   disposeHooks: Array<() => Promise<void>>
@@ -67,6 +68,7 @@ export interface AisdkResources {
 
 export function createAisdkResources(): AisdkResources {
   return {
+    closed: false,
     ownedSdks: new Set(),
     cache: new Map(),
     disposeHooks: [],
@@ -167,6 +169,7 @@ export async function registerAisdkHook(
   options: KiroPluginOptions,
   reportEngine: (status: EngineStatus | undefined) => void = () => {},
   modelAvailable: (id: string) => boolean = () => true,
+  startup?: { wrap<T>(model: T, id: string): T },
 ): Promise<() => Promise<void>> {
   let warned = false
   // providerID scoping per installed d.ts ModelHookOptions
@@ -176,6 +179,7 @@ export async function registerAisdkHook(
     "sdk",
     async (event: SdkHookEvent) => {
       if (!isKiroPackage(event.package)) return
+      if (resources.closed) throw new DOMException("Kiro startup was cancelled", "AbortError")
 
       // sanitize before keying: the host spreads model settings into
       // event.options and injects `fetch`; only the allowlisted subset plus
@@ -192,14 +196,19 @@ export async function registerAisdkHook(
       let sdk = key === undefined ? undefined : resources.cache.get(key)
       if (sdk === undefined) {
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
-        sdk = createKiroAcp(settings as ProviderSettings)
-        resources.ownedSdks.add(sdk)
-        const cancellable = sdk as KiroACPProvider & { onToolCallCancelled?: (listener: (callId: string) => void) => () => void }
-        if (typeof cancellable.onToolCallCancelled === "function") {
-          const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
-          resources.disposeHooks.push(async () => { unsubscribe() })
+        // Re-read lifecycle and cache after import; disposed locations refuse and concurrent hooks reuse the winner.
+        if (resources.closed) throw new DOMException("Kiro startup was cancelled", "AbortError")
+        sdk = key === undefined ? undefined : resources.cache.get(key)
+        if (sdk === undefined) {
+          sdk = createKiroAcp(settings as ProviderSettings)
+          resources.ownedSdks.add(sdk)
+          const cancellable = sdk as KiroACPProvider & { onToolCallCancelled?: (listener: (callId: string) => void) => () => void }
+          if (typeof cancellable.onToolCallCancelled === "function") {
+            const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
+            resources.disposeHooks.push(async () => { unsubscribe() })
+          }
+          if (key !== undefined) resources.cache.set(key, sdk)
         }
-        if (key !== undefined) resources.cache.set(key, sdk)
       }
 
       // always assign, even when the host already populated it with an
@@ -239,6 +248,7 @@ export async function registerAisdkHook(
           // Read current account membership at call time, including cached languages; unknown inventory bypasses this guard.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
         })
+        if (startup) event.language = startup.wrap(event.language, id)
       },
       { providerID: KIRO_PROVIDER_ID },
     )
@@ -252,6 +262,7 @@ export async function registerAisdkHook(
   resources.disposeHooks.push(languageRegistration.dispose)
 
   return async () => {
+    resources.closed = true
     const errors: unknown[] = []
 
     // drain the disposer list before disposing (same discipline as ownedSdks)

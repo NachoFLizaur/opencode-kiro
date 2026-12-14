@@ -45,7 +45,9 @@ test("account discovery removes stale bundled entries and adds new model ids wit
   server.transform(catalog.editor)
   const before = structuredClone(catalog.records.get("kiro")!.provider.settings!)
   const sdk = await server.sdk(before)
-  const oldModel = await server.language(sdk, 500_000, {}, "grok-4.7") as { doStream(): Promise<unknown> }
+  const oldModel = await server.language(sdk, 500_000, {}, "grok-4.7") as {
+    doStream(options: { prompt: unknown[] }): Promise<{ stream: ReadableStream }>
+  }
   ready([{ modelId: "claude-haiku-5.5", name: "Haiku", runtimeEfforts: ["low"], baselineEffort: "low" },
     { modelId: "future-model", name: "Future", runtimeEfforts: [] }])
   await flush()
@@ -56,7 +58,8 @@ test("account discovery removes stale bundled entries and adds new model ids wit
   expect(refreshed.records.get("kiro")!.provider.settings).toEqual(before)
   expect(await server.sdk(refreshed.records.get("kiro")!.provider.settings!)).toBe(sdk)
   expect(createKiroAcp).toHaveBeenCalledOnce()
-  await expect(oldModel.doStream()).rejects.toThrow('Kiro model "grok-4.7" is not available for the connected account')
+  const result = await oldModel.doStream({ prompt: [] })
+  await expect(result.stream.getReader().read()).rejects.toThrow('Kiro model "grok-4.7" is not available for the connected account')
 })
 
 test("an authoritative empty inventory removes the bundled account model list", async () => {

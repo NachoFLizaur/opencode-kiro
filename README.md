@@ -10,9 +10,9 @@ The plugin supplies:
 
 - **Auth** via the official `kiro-cli` login flow: it registers the `kiro` integration
   with a **Kiro CLI Login** OAuth method (`opencode auth login`)
-- **Model discovery**: after auth it captures Kiro's live model lineup and merges it
-  into OpenCode's provider domain (exact ID intersection, reasoning-effort variants),
-  with a minimal self-registration fallback when models.dev supplies no Kiro models
+- **Models at startup**: 25 bundled Kiro models supply routes before discovery.
+  After auth, Kiro's live account inventory replaces that list and supplies its
+  runtime reasoning-effort variants
 - **Provider ownership**: an AISDK hook constructs the provider from
   [`kiro-acp-ai-provider`](https://www.npmjs.com/package/kiro-acp-ai-provider) with the
   right options (`cwd`, `agent`, `mcpTimeout`, `stall`) and per-model
@@ -177,10 +177,9 @@ it as a fallback for kiro-cli installations that cannot run v3.
   reported after the first request that starts the provider's main client.
 
 Engine notices use read-only RPC and never reload integration or provider
-definitions. With the status-capable SDK, the plugin binds its provider route and
-settings before discovery, so an already listed catalog model does not wait for
-the engine probe or model-listing result to become routable. Discovery enriches
-that catalog separately. Older SDKs retain their existing discovery behavior.
+definitions. Bundled model routes and provider settings are published before
+discovery, without relying on models.dev. Requests wait for the engine check and
+account inventory before being sent; see [Models](#models).
 
 The plugin does not pass `trustAllTools` on either engine. With SDK 4.0.0,
 the configured agent uses the SDK's own-bridge one-time approval policy, including
@@ -360,14 +359,48 @@ not-logged-in error is not retried; reconnect before sending again.
 
 ## Models
 
-After authentication, the plugin captures Kiro's runtime model list and uses
-`provider.transform` to take the exact, case-sensitive intersection of runtime
-`modelId` values and models.dev `Model.Info.modelID` values. Runtime reasoning-effort
-levels are merged as model variants (per model family, native levels only); an optional runtime baseline effort
-sets the model's base effort. A discovery failure or duplicate runtime ID leaves the
-provider data unchanged (fail-open). If the models.dev seed has no `kiro` provider
-or its model set is empty, the plugin self-registers minimal runtime model entries.
-Snapshot publication requests `provider.reload`; no model-domain transform is registered.
+The plugin bundles 25 Kiro models with context/output limits, modalities and
+effort variants, so an already-connected installation has routes immediately,
+even without a models.dev catalogue. The TOMLs are compiled into the server;
+there is no runtime model-file lookup.
+
+After authentication, discovery is authoritative for the account: absent bundled
+models are removed, new IDs are added with host-default metadata, and known IDs
+keep their bundled limits. Nonempty runtime effort lists replace the bundled
+variants in runtime order; an optional baseline sets the model's base effort.
+A successful empty inventory removes all models. Failed or duplicate inventories
+retain the last valid snapshot. Publication requests `provider.reload`; no
+model-domain transform is registered. Unrelated provider settings are retained;
+inventory and context-window maps never enter the provider cache key.
+
+Once an account inventory is published, temporary rediscovery failures do not
+pause requests or replace readiness with an old error. During initial retries,
+each request keeps its own 60-second wait, including retry pauses. At that bound,
+a request proceeds without a discovered list if this account's discovery has
+already returned a non-final failure; the SDK validates the model. A probe's
+own timeout is not a returned answer. If retries run out without a list, or the
+first inventory has duplicate IDs, requests proceed without a discovered list
+and the SDK validates the model. Login and
+engine refusals remain terminal. Credential updates for other integrations are
+ignored; a same-account refresh does not discard queued messages.
+
+With discovery enabled, the first request waits for the engine check and model
+inventory instead of failing because the route has not appeared yet. Waiting
+requests are admitted once, in order, through the same provider instance used
+by later turns. A model unavailable for the account fails by name; startup
+failures preserve their cause. Waiting is bounded to 60 seconds; if startup has
+returned no answer, the message fails without being sent. A known non-final
+discovery failure instead permits the SDK-validation fallback above. Stopping
+while queued cancels only that request; later discovery cannot send it.
+`discover:false` skips the setup-time
+inventory wait; credential-triggered discovery still runs as before.
+
+After about one second of waiting, the TUI shows `Kiro is starting…` for three
+seconds and the server logs one line. When waiting ends, the TUI shows the known
+engine line again if available. OpenCode's public toast API offers show only,
+not clear/update: a hovered or queued toast can delay visual replacement.
+Headless mode gets the server log line, but attached `opencode run` does not
+automatically render it; use server logs or `OPENCODE_PRINT_LOGS=1` where supported.
 
 The host's own variant generation uses a package-keyed protocol map in
 `packages/core/src/variant.ts`. It has no Kiro or generic `aisdk:` entry, so it
@@ -459,10 +492,10 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   auth authority (it delegates to kiro-cli without blocking the host's event loop);
   success is stored as a minimal `Credential.OAuth` presence record. Starting a new
   login while one is pending cancels the earlier attempt.
-- **Model discovery (provider transform)**: after login (and on later login events) the
-  plugin runs `listModels()` outside the transform, then applies the validated capture
-  via `provider.transform` and `provider.reload` - exact ID matching, models.dev
-  metadata preserved, effort variants projected, fail-open on any discovery error. Each probe runs under a
+- **Model discovery (provider transform)**: bundled definitions are registered
+  synchronously. After login, `listModels()` runs outside the transform and its
+  validated account inventory is published through `provider.reload` - exact ID
+  matching, bundled limits preserved, runtime variants projected. Each probe runs under a
   generation token: a logout, a newer probe, or a retry bumps the generation, and a
   result that arrives for an older generation is discarded instead of overwriting the
   catalog.
@@ -478,7 +511,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   plugin's `aisdk` hooks as `event.options`; the `language` hook reads
   `event.options.effort` and passes it to the shared provider as a per-model override
   (`languageModel(id, { effort })`). The plugin emits the SDK's own `effort` key (not
-  `reasoningEffort`). These variants come from runtime discovery, not the host's
+  `reasoningEffort`). These variants come from the bundle and runtime discovery, not the host's
   package-keyed protocol map, which has no Kiro or generic `aisdk:` entry.
 - **Session affinity & reset (in-SDK)**: the SDK keys kiro-cli sessions off OpenCode's
   session affinity, isolates tool-less utility calls on an ephemeral session, detects
@@ -502,7 +535,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | Kiro shows connected but prompts fail with Not logged in | The next Kiro turn offers to reconnect once the login check detects the logout (checks pause for 60 seconds after an authenticated result; see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). To reconnect now, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login**. You can also run `kiro-cli login` first, then use `/connect`. Not-logged-in failures are not retried. |
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
 | Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
-| `kiro` provider not showing in `opencode models` | Run `opencode auth login` first: models are discovered after auth. If the loaded catalog lacks a `kiro` entry, the plugin self-registers a minimal fallback during discovery. If you are logged in and the list (or the effort variants) is still missing, the discovery probe may have failed or timed out: it is retried automatically for a few minutes, and each attempt is reported on the server's stderr with an `[opencode-kiro]` prefix (`opencode serve`, or `OPENCODE_PRINT_LOGS=1` with the TUI). Logging in again starts a fresh probe. |
+| `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first; bundled definitions do not bypass the host's connection requirement. Discovery may then remove models unavailable for that account. A failed probe retains the last valid inventory and retries automatically; see the server's `[opencode-kiro]` diagnostics. Logging in again starts a fresh probe. |
 | Spinner with no output for a long time | Kiro may be overloaded and kiro-cli may be retrying. After 10 seconds a collapsed reasoning block says that there is no output yet, if the TUI shows thinking; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |

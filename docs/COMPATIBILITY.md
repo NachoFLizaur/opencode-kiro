@@ -70,16 +70,25 @@ cause when it cannot run, rather than falling back. Compatibility refusals and
 agent-mode policy errors are not retried.
 
 The active engine and fallback reason are logged and sent through read-only RPC
-to the TUI, without reloading integration or provider definitions. With the
-status-capable SDK, the provider route and settings are bound before discovery;
-already listed catalog models do not wait for the engine probe or model listing
-to become routable. Older SDKs retain their existing discovery behavior.
+to the TUI, without reloading integration or provider definitions. Bundled model
+routes and settings are published before discovery; requests wait for startup
+and the account inventory without creating a second chat provider. Engine-probe
+and discovery clients remain separate, short-lived clients as before.
 OpenCode 2.5.1's `ui.toast.show` supports an informational
 5-second engine toast or a 10-second fallback warning. Unchanged status is not
 repeated; this is not a permanent status line or a transcript message. The full
 reason remains in the server log. With discovery disabled, the main client's
 first successful startup supplies the status. If status is unavailable or not
 ready, the plugin makes no resolved-engine claim.
+
+Startup waiting is bounded to 60 seconds per consumed request. A lazy outer
+stream lets reader cancellation discard a queued request even though OpenCode
+2.5.1 does not supply an abort signal to the custom model call. After about one
+second, one server log line and a three-second `Kiro is starting…` toast report
+the wait. The known engine toast is shown again when waiting ends. The public
+toast API has no clear/update method and can queue a new toast when hovered;
+visual replacement is best effort. Attached headless `run` does not automatically
+render the server log line; enabled server logs remain the diagnostic channel.
 
 **Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
 SDK 4.0.0 supplies the v3 default, `getClient().getEngineStatus()` and
