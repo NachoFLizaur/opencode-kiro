@@ -1,0 +1,20 @@
+# models.dev base: zhipuai/glm-5
+name = "GLM-5"
+description = "General GLM flagship for coding, analysis, and tool-heavy engineering workflows"
+family = "glm"
+release_date = "2026-02-12"
+last_updated = "2026-02-12"
+attachment = false
+reasoning = true
+temperature = true
+tool_call = true
+open_weights = true
+reasoning_options = []
+
+[limit]
+context = 200_000
+output = 131_072
+
+[modalities]
+input = ["text"]
+output = ["text"]

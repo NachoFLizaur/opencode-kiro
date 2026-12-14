@@ -1,0 +1,21 @@
+# models.dev base: amazon/ergo-1.0
+name = "Ergo 1.0"
+description = "Open-weights agentic reasoning model for software engineering and long-running professional work"
+family = "ergo"
+release_date = "2026-12-01"
+last_updated = "2026-12-01"
+attachment = false
+reasoning = true
+temperature = false
+tool_call = true
+knowledge = "2026-05"
+open_weights = true
+reasoning_options = []
+
+[limit]
+context = 1_000_000
+output = 131_072
+
+[modalities]
+input = ["text"]
+output = ["text"]
