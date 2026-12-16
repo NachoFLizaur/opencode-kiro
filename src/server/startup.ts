@@ -1,16 +1,20 @@
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 
-export type StartupState = { kind: "pending"; nonFinalFailure?: boolean } | { kind: "ready"; models?: readonly { modelId: string }[] } |
-  { kind: "failed"; error: unknown } | { kind: "invalidated" }
+export type StartupState =
+  { kind: "pending"; nonFinalFailure?: boolean } |
+  { kind: "ready"; models?: readonly { modelId: string }[] } |
+  { kind: "failed"; error: unknown } |
+  { kind: "invalidated" }
 
 const WAIT_MS = 60_000
-const timeout = () => new Error("Kiro did not become ready within 60 seconds; this message was not sent. Check Kiro sign-in and engine availability, then retry.")
+const timeout = () =>
+  new Error("Kiro did not become ready within 60 seconds; this message was not sent. Check Kiro sign-in and engine availability, then retry.")
 const cancelled = () => new DOMException("Kiro startup was cancelled", "AbortError")
 type Language = ReturnType<KiroACPProvider["languageModel"]>
 type Waiter = { resume(): void; reject(error: unknown): void }
 
-/** At admission, recheck state/cancellation/deadline; a prior transient reply permits SDK validation at the wait bound.
- * No reply times out; terminal failure, invalidation and disposal disable fallback, while published membership remains authoritative. */
+/** At admission, only a transient reply permits SDK fallback at the deadline;
+ * silence times out, known membership applies, and terminal/cancelled/disposed states refuse. */
 export function createStartupQueue(notice: (waiting: boolean) => void = () => {}) {
   let state: StartupState = { kind: "pending" }
   let nonFinalAnswer = false
@@ -127,17 +131,20 @@ export function createStartupQueue(notice: (waiting: boolean) => void = () => {}
             const cleanup = () => options.abortSignal?.removeEventListener("abort", forward)
             let reader: ReadableStreamDefaultReader | undefined
             let acquiring: Promise<void> | undefined
-            // Zero prefetch keeps abandoned results dormant; first pull joins startup, reader cancellation aborts only this request.
+            // Zero prefetch defers admission to first pull; cancellation aborts only this request.
             const stream = new ReadableStream({
               async pull(controller) {
                 try {
                   if (!acquiring) {
                     options.abortSignal?.addEventListener("abort", forward, { once: true })
                     if (options.abortSignal?.aborted) forward()
-                    acquiring = run<Awaited<ReturnType<Language["doStream"]>>>(id, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])).then(async (result) => {
-                      if (abort.signal.aborted) { await result.stream.cancel(); return }
-                      reader = result.stream.getReader()
-                    })
+                    acquiring = run<
+                      Awaited<ReturnType<Language["doStream"]>>
+                    >(id, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }]))
+                      .then(async (result) => {
+                        if (abort.signal.aborted) { await result.stream.cancel(); return }
+                        reader = result.stream.getReader()
+                      })
                   }
                   await acquiring
                   if (abort.signal.aborted) return

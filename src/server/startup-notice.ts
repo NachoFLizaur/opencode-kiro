@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { STARTUP_RPC } from "../startup-rpc.js"
 
-/** Cache waiting state for read-only RPC; disposal is checked before state changes and deferred emits, disabling all later notices. */
+/** Cache waiting state for read-only RPC, checking disposal before updates and deferred emits. */
 export function createStartupReporter(context: Plugin.Context) {
   let waiting = false
   let disposed = false

@@ -10,9 +10,8 @@ function canCancelTurn(sdk: KiroACPProvider): sdk is CancellableProvider {
   return typeof (sdk as { cancelTurn?: unknown }).cancelTurn === "function"
 }
 
-/** Reject non-user events before inspecting SDKs; missing cancelTurn disables forwarding.
- * Forward only the event's session ID; cleanup aborts, closes and awaits the consumer.
- */
+/** Forward only user-interrupted session IDs to cancellable SDKs until cleanup
+ * aborts, closes and awaits the consumer. */
 export function registerInterruptCancellation(
   context: Plugin.Context,
   resources: AisdkResources,

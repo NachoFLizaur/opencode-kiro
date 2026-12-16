@@ -1,9 +1,12 @@
 import type { Plugin } from "@opencode/plugin"
 import type { AisdkResources } from "./aisdk.js"
 
-/** Match SDK-owned cancellation ids against live host calls before interrupting their session.
- * Early ids deny dispatch while retained (newest 1024); missing host APIs log instead. Cleanup disables forwarding. */
-export async function registerToolCancellation(context: Plugin.Context, resources: AisdkResources): Promise<() => Promise<void>> {
+/** Match cancellation IDs to live calls or deny early dispatch (newest 1024);
+ * missing host APIs log instead, and cleanup disables forwarding. */
+export async function registerToolCancellation(
+  context: Plugin.Context,
+  resources: AisdkResources
+): Promise<() => Promise<void>> {
   const running = new Map<string, string>()
   const cancelled = new Set<string>()
   const interrupting = new Set<string>()
@@ -26,7 +29,9 @@ export async function registerToolCancellation(context: Plugin.Context, resource
     if (interrupting.has(sessionID)) return
     interrupting.add(sessionID)
     console.error(`[opencode-kiro] Kiro cancelled tool ${callId}; interrupting session ${sessionID}`)
-    void Promise.resolve().then(() => { if (!disposed) return context.session.interrupt({ sessionID }) }).catch((error: unknown) => {
+    void Promise.resolve().then(() => {
+      if (!disposed) return context.session.interrupt({ sessionID })
+    }).catch((error: unknown) => {
       console.error("[opencode-kiro] host tool cancellation failed", error)
     }).finally(() => { interrupting.delete(sessionID) })
   }

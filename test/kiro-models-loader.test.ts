@@ -114,7 +114,8 @@ describe("Kiro model file loading", () => {
   })
 
   test("projects effort options in order and drops null strings", async () => {
-    const text = `reasoning_options = [{ type = "effort", values = ["null", "none", "minimal", "low", "medium", "high", "xhigh", "max", "default"] }]\n${MINIMAL.replace("reasoning = false", "reasoning = true")}`
+    const text =
+      `reasoning_options = [{ type = "effort", values = ["null", "none", "minimal", "low", "medium", "high", "xhigh", "max", "default"] }]\n${MINIMAL.replace("reasoning = false", "reasoning = true")}`
     expect(loadKiroModels(await fixture(text))[0].efforts).toEqual([
       "none", "minimal", "low", "medium", "high", "xhigh", "max", "default",
     ])

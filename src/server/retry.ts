@@ -31,7 +31,7 @@ const NOT_LOGGED_IN_PHRASES: readonly string[] = [
 
 const MODE_ERROR_MESSAGE = "Kiro did not activate the configured agent mode"
 
-/** Read the SDK's stable refusal prefix before retry; unrelated failures retain the host decision. */
+/** Stable SDK refusal prefixes prevent retries without changing unrelated decisions. */
 export function isEngineRefusal(message: string): boolean {
   return message.includes("Kiro v3 unavailable:") || message.includes("Kiro v2 unavailable:") ||
     message.includes("No supported Kiro engine:")
@@ -41,14 +41,16 @@ const POLICY_CAUSES = new Set([
   "session mode mismatch", "config mode mismatch", "inline agent not found", "agent mode changed",
   "foreign mode selection refused", "malformed mode notification", "malformed config notification",
   "session configuration budget exceeded", "malformed session update", "malformed security notification",
-  "malformed own bridge status", "malformed tools notification", "foreign tool tag", "foreign tool permission requested", "unknown tool tag source",
+  "malformed own bridge status", "malformed tools notification", "foreign tool tag",
+  "foreign tool permission requested", "unknown tool tag source",
   "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
 ])
 
 function isStartupRefusal(message: string): boolean {
   return message.startsWith("Kiro did not become ready within 60 seconds; this message was not sent.") ||
     message === "Kiro account changed during startup; retry this message." ||
-    (message.startsWith('Kiro model "') && message.endsWith('" is not available for the connected account after discovery.'))
+    (message.startsWith('Kiro model "') &&
+      message.endsWith('" is not available for the connected account after discovery.'))
 }
 
 function isPolicyRefusal(message: string): boolean {
@@ -88,8 +90,8 @@ export interface RetryGuard {
   decide(input: RetryInput): Promise<void>
 }
 
-/** Read text before retry/discovery decisions; a login phrase refuses retries even if SDK classification declines.
- * Non-text errors bypass this backstop; it never invents the SDK's structured login marker. */
+/** Login text refuses retries even if SDK classification declines;
+ * non-text errors bypass this check without acquiring a structured login marker. */
 export function isNotLoggedInMessage(value: unknown): boolean {
   const message =
     typeof value === "string"
@@ -97,7 +99,8 @@ export function isNotLoggedInMessage(value: unknown): boolean {
       : typeof value === "object" && value !== null
         ? (value as { message?: unknown }).message
         : undefined
-  return typeof message === "string" && (/\bnot logged in\b/i.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
+  return typeof message === "string" &&
+    (/\bnot logged in\b/i.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
 }
 
 async function loadSdkMatcher(): Promise<NotLoggedInMatcher> {
@@ -141,7 +144,8 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
     async decide(input: RetryInput): Promise<void> {
       try {
         const error = input.error
-        if (typeof error?.message === "string" && (isPolicyRefusal(error.message) || isEngineRefusal(error.message) || isStartupRefusal(error.message))) {
+        if (typeof error?.message === "string" &&
+          (isPolicyRefusal(error.message) || isEngineRefusal(error.message) || isStartupRefusal(error.message))) {
           input.decision = { retry: false }
           return
         }

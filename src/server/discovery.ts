@@ -136,8 +136,8 @@ export function createDiscoveryResources(): DiscoveryResources {
   }
 }
 
-// Empty runtime efforts leave bundled variants intact; a nonempty list replaces them in runtime order.
-// A defined baseline effort is forwarded unchanged through model.settings.effort.
+// Empty runtime efforts preserve bundled variants; nonempty lists replace them in order,
+// while a defined baseline effort is forwarded unchanged through model.settings.effort.
 //
 // The variant settings key must be the SDK's own `KiroACPProviderSettings.effort`
 // key: the host overlays the selected variant's settings onto `model.settings`,
@@ -155,10 +155,11 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
     model.settings = { ...model.settings, ...effortSettings(runtimeModel.baselineEffort) }
   }
 
-  model.variants = runtimeModel.runtimeEfforts.map((effort) => ({ id: effort as Model.VariantID, settings: effortSettings(effort) }))
+  model.variants = runtimeModel.runtimeEfforts
+    .map((effort) => ({ id: effort as Model.VariantID, settings: effortSettings(effort) }))
 }
 
-// Seed bundled metadata before discovery; a successful inventory is authoritative, including an empty one.
+// Bundled metadata fills gaps until a successful inventory takes authority, even if empty.
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
   editor.add({ info: { id: KIRO_PROVIDER_ID as Provider.ID, name: KIRO_INTEGRATION_NAME,
     integrationID: KIRO_INTEGRATION_ID as Integration.ID, package: KIRO_PROVIDER_PACKAGE, activation: "auto",
@@ -244,19 +245,22 @@ export function createDiscover(
     if (connection.type === "env" && typeof connection.name === "string") return `env:${connection.name}`
     return undefined
   }
-  const ready = () => state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
+  const ready = () =>
+    state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
   // apply one probe result: stale or duplicate-id results leave the previous
   // snapshot untouched. A result for the current generation also makes any
   // pending retry redundant.
   async function publish(gen: number, discovered: readonly ModelWithEfforts[]): Promise<void> {
     // stale: logout, a newer discovery or cleanup bumped the generation mid-flight
     if (gen !== state.generation) return
-    // Re-read connection presence/identity before publication; mismatches refuse, while identity-less hosts retain generation checks.
+    // Recheck the active account before publication; identity-less hosts use generation checks.
     const expected = state.connectionKey
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (gen !== state.generation) return
     if (!active || (expected !== undefined && connectionKey(active) !== expected)) {
-      state.startup?.({ kind: "failed", error: new Error(active ? "Kiro account changed during startup; retry this message." : "Not logged in. Run 'kiro-cli login' and connect Kiro.") })
+      state.startup?.({ kind: "failed", error: new Error(active ?
+        "Kiro account changed during startup; retry this message." :
+        "Not logged in. Run 'kiro-cli login' and connect Kiro.") })
       return
     }
     const uniqueIds = new Set(discovered.map((model) => model.modelId))
@@ -421,8 +425,7 @@ function isKiroCredentialEvent(event: ServerEvent): boolean {
     return asString(event.data.integrationID) === KIRO_INTEGRATION_ID
   }
 
-  // Current hosts include integrationID; legacy empty payloads still trigger an active-connection check.
-  // A present foreign integration never triggers Kiro discovery.
+  // Empty legacy payloads trigger an active-connection check; foreign integrations never do.
   if (type !== "credential.updated") return false
   const data = (event as { data?: { integrationID?: unknown } }).data
   return data?.integrationID === undefined || data.integrationID === KIRO_INTEGRATION_ID

@@ -9,7 +9,7 @@ export interface EngineStatus {
   fallbackReason?: string
 }
 
-/** Report once per change through logs/RPC only; disposal disables notices, never reloads provider definitions. */
+/** Report changes through logs/RPC, never provider reloads; disposal disables notices. */
 export function createEngineReporter(context: Plugin.Context) {
   let current: EngineStatus | undefined
   let disposed = false
@@ -37,8 +37,13 @@ export function createEngineReporter(context: Plugin.Context) {
   }
 }
 
-/** Observe startup after model calls without altering their results or receiver; old SDKs make no status claim. */
-export function observeEngineModel<T>(model: T, provider: KiroACPProvider, report: (status: EngineStatus | undefined) => void, beforeRequest?: () => void): T {
+/** Observe startup without changing model results or receivers, ignoring unavailable status. */
+export function observeEngineModel<T>(
+  model: T,
+  provider: KiroACPProvider,
+  report: (status: EngineStatus | undefined) => void,
+  beforeRequest?: () => void
+): T {
   if (typeof model !== "object" || model === null) return model
   const methods = model as Record<string, unknown>
   if (!["doStream", "doGenerate"].some((key) => typeof methods[key] === "function")) return model
@@ -59,7 +64,7 @@ export function observeEngineModel<T>(model: T, provider: KiroACPProvider, repor
   })
 }
 
-/** Read only ready, validated SDK status; an older SDK or unstarted client yields no active-engine claim. */
+/** Only ready, validated SDK status may become an active-engine claim. */
 export function readEngineStatus(provider: KiroACPProvider): EngineStatus | undefined {
   if (typeof provider.getClient !== "function") return undefined
   const client = provider.getClient() as { getEngineStatus?: () => unknown }
@@ -71,7 +76,7 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
 }
 
-/** Detect the engine integration before registering routes; absent APIs preserve the legacy SDK's catalog contract. */
+/** Missing SDK status APIs preserve legacy catalogue behavior. */
 export async function supportsEngineStatus(): Promise<boolean> {
   try {
     const sdk = await import("kiro-acp-ai-provider")
@@ -82,7 +87,7 @@ export async function supportsEngineStatus(): Promise<boolean> {
   }
 }
 
-/** Resolve discovery without a prompt; explicit engines bypass the probe, old SDKs retain their default. */
+/** Resolve discovery without a prompt, preserving explicit choices and old-SDK defaults. */
 export async function resolveDiscoveryEngine(
   cwd: string,
 ): Promise<EngineStatus | undefined> {

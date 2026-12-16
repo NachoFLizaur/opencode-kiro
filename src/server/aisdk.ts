@@ -196,13 +196,15 @@ export async function registerAisdkHook(
       let sdk = key === undefined ? undefined : resources.cache.get(key)
       if (sdk === undefined) {
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
-        // Re-read lifecycle and cache after import; disposed locations refuse and concurrent hooks reuse the winner.
+        // Recheck disposal and the cache after import to avoid duplicate providers.
         if (resources.closed) throw new DOMException("Kiro startup was cancelled", "AbortError")
         sdk = key === undefined ? undefined : resources.cache.get(key)
         if (sdk === undefined) {
           sdk = createKiroAcp(settings as ProviderSettings)
           resources.ownedSdks.add(sdk)
-          const cancellable = sdk as KiroACPProvider & { onToolCallCancelled?: (listener: (callId: string) => void) => () => void }
+          const cancellable = sdk as KiroACPProvider & {
+            onToolCallCancelled?: (listener: (callId: string) => void) => () => void
+          }
           if (typeof cancellable.onToolCallCancelled === "function") {
             const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
             resources.disposeHooks.push(async () => { unsubscribe() })
@@ -232,20 +234,21 @@ export async function registerAisdkHook(
         // (override, then per-model, then provider-level) handles the
         // settings-level efforts, so no further fallback is needed here.
         const effort = typeof event.options.effort === "string" ? event.options.effort : undefined
-        // Read the host limit before model creation; invalid/unknown values preserve the SDK's window default.
+        // Invalid host limits leave the SDK's context default intact.
         const window = event.model.limit?.context
         const contextWindow = typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined
-        const overrides: KiroACPModelOverrides | undefined = effort === undefined && contextWindow === undefined ? undefined : {
-          ...(effort === undefined ? {} : { effort }),
-          ...(contextWindow === undefined ? {} : { contextWindow }),
-        }
+        const overrides: KiroACPModelOverrides | undefined =
+          effort === undefined && contextWindow === undefined ? undefined : {
+            ...(effort === undefined ? {} : { effort }),
+            ...(contextWindow === undefined ? {} : { contextWindow }),
+          }
         // String(...) coercion local to this module on purpose: the branded
         // Model.ID reads as a plain string at runtime, and discovery.ts's
         // asString helper is private (non-exported).
         const provider = event.sdk as KiroACPProvider
         const id = String(event.model.modelID)
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, reportEngine, () => {
-          // Read current account membership at call time, including cached languages; unknown inventory bypasses this guard.
+          // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
         })
         if (startup) event.language = startup.wrap(event.language, id)
