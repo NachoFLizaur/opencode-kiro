@@ -10,7 +10,7 @@ afterEach(() => vi.restoreAllMocks())
 const project = { directory: "/project" }
 const other = { directory: "/other" }
 const engine = { engine: "v3", selection: "default", ready: true }
-const startingToast = { title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 3_000 }
+const startingToast = { title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 15_000 }
 const engineToast = { title: "Kiro", message: "Engine v3 (default)", variant: "info", duration: 5_000 }
 
 test.each([false, true])("the TUI shows one startup toast and then the engine line once (engine event: %s)", async (event) => {
@@ -26,6 +26,7 @@ test.each([false, true])("the TUI shows one startup toast and then the engine li
   host.startup(true, project)
   expect(host.show).toHaveBeenCalledExactlyOnceWith(startingToast)
   if (event) host.engine(engine, project)
+  expect(host.show).toHaveBeenCalledOnce()
   host.startup(false, project)
   await flush()
   expect(host.show).toHaveBeenCalledTimes(2)

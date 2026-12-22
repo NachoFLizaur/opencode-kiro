@@ -66,7 +66,7 @@ export function watchNotices(context: Plugin.Context): () => void {
   const waiting = new Set<string>()
   const engine = watch(context, ENGINE_RPC, (value, location) => {
     const notice = engineNotice(value)
-    if (!notice || shown.get(location) === notice.message) return
+    if (!notice || waiting.has(location) || shown.get(location) === notice.message) return
     shown.set(location, notice.message)
     show(notice)
   })
@@ -77,7 +77,7 @@ export function watchNotices(context: Plugin.Context): () => void {
       waiting.add(location)
       // The engine line is shown again once the wait ends.
       shown.delete(location)
-      show({ message: "Kiro is starting…", variant: "info", duration: 3_000 })
+      show({ message: "Kiro is starting…", variant: "info", duration: 15_000 })
     } else {
       waiting.delete(location)
       engine.query()

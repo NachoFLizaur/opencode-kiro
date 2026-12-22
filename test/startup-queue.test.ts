@@ -371,7 +371,7 @@ test("queue delay reaches the real startup RPC and native TUI show adapter once"
   const reader = (await language.doStream({ prompt: "first" })).stream.getReader()
   const pending = reader.read()
   await vi.advanceTimersByTimeAsync(1_000)
-  expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 3_000 })
+  expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 15_000 })
   discover(inventory)
   await pending
   await flush()
