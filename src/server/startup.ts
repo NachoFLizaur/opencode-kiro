@@ -29,7 +29,7 @@ export interface StartupSource {
   verifyAccount(key: string | undefined): Promise<void>
 }
 type Account = { key: string | undefined }
-type Waiter = { account: Account | undefined; resume(): Promise<void>; reject(error: unknown): void }
+type Waiter = { account: Account | undefined; resume(verified?: boolean): void; reject(error: unknown): void }
 
 /** Holds requests until discovery answers. A final failure refuses all of them, and the next request
  * starts discovery again. At the deadline a request is sent only if discovery had failed temporarily. */
@@ -49,20 +49,35 @@ export function createStartupQueue(
   const notify = (waiting: boolean) => { try { notice(waiting) } catch {} }
   const quiet = () => {
     if (waiters.size) return
+    checks.clear()
     clearTimeout(noticeTimer)
     noticeTimer = undefined
     if (visible) { visible = false; notify(false) }
   }
 
-  // One check serves all requests of an account released together, which keeps their order.
-  const checks = new Map<string | undefined, Promise<{ error: unknown } | undefined>>()
+  // One check serves all waiting requests of an account, in order. Removing it here drops its result.
+  const checks = new Map<string | undefined, object>()
   const verify = (key: string | undefined) => {
-    const running = checks.get(key)
-    if (running) return running
-    const check = Promise.resolve(source()?.verifyAccount(key)).then(() => undefined, (error: unknown) => ({ error }))
-      .finally(() => { checks.delete(key) })
+    if (checks.has(key)) return
+    const check = {}
     checks.set(key, check)
-    return check
+    const settle = (refusal?: { error: unknown }) => {
+      if (checks.get(key) !== check) return
+      checks.delete(key)
+      // The current account is outdated for everyone; an older one only for its own requests.
+      if (refusal && !recovering && key === account?.key) return update({ kind: "failed", error: refusal.error })
+      for (const waiter of [...waiters]) {
+        if (!waiter.account || waiter.account.key !== key) continue
+        if (refusal) waiter.reject(refusal.error)
+        else waiter.resume(true)
+      }
+    }
+    void Promise.resolve(source()?.verifyAccount(key)).then(() => settle(), (error: unknown) => settle({ error }))
+  }
+
+  // A check that outlived a request may be stuck: the others get a fresh one.
+  const recheck = (key: string | undefined) => {
+    if (checks.delete(key)) for (const waiter of [...waiters]) waiter.resume()
   }
 
   /** True when a request may be sent, false while it must wait; throws its refusal. */
@@ -80,14 +95,24 @@ export function createStartupQueue(
     return true
   }
 
+  // Claimed before the first await, so requests arriving meanwhile join instead of starting another.
+  const recover = () => {
+    const current = source()
+    if (disposed || !current) return
+    state = { kind: "pending" }
+    recovering = true
+    void current.recover().catch((error) => { if (recovering) update({ kind: "failed", error }) })
+  }
+
   function run<T>(
     id: string, ownEnv: boolean, signal: AbortSignal | undefined, action: () => PromiseLike<T>,
   ): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? cancelled())
+    if (state.kind === "failed" && !(state.missingCli && ownEnv)) recover()
     const deadline = performance.now() + WAIT_MS
     return new Promise<T>((resolve, reject) => {
       let settled = false
       let waited = waiters.size > 0
-      let checking = false
       let timer: ReturnType<typeof setTimeout> | undefined
       const cleanup = () => {
         clearTimeout(timer)
@@ -105,53 +130,34 @@ export function createStartupQueue(
       const waiter: Waiter = {
         account: recovering ? undefined : account,
         reject: fail,
-        async resume() {
+        resume(verified = false) {
           if (settled) return
-          const expired = performance.now() >= deadline
           try {
-            if (!admits(id, ownEnv, expired) || checking) return
-            if (waited) {
-              const own = waiter.account
-              if (!own && expired) throw timeout()
-              if (!own) return
-              checking = true
-              if (expired) {
-                clearTimeout(timer)
-                timer = setTimeout(() => fail(timeout()), CHECK_MS)
-              }
-              const refusal = await verify(own.key)
-              checking = false
-              if (settled) return
-              // The current account is outdated for everyone; an older one only for its own requests.
-              if (refusal && !recovering && own.key === account?.key) return update({ kind: "failed", error: refusal.error })
-              if (refusal) return fail(refusal.error)
-              if (!admits(id, ownEnv, expired)) return
-            }
+            if (!admits(id, ownEnv, performance.now() >= deadline)) return
           } catch (error) { return fail(error) }
+          if (waited && !verified) {
+            if (waiter.account) verify(waiter.account.key)
+            return
+          }
           settled = true
           cleanup()
           try { Promise.resolve(action()).then(resolve, reject) } catch (error) { reject(error) }
         },
       }
-      if (signal?.aborted) return abort()
-      const current = source()
-      if (current && !disposed && state.kind === "failed" && !(state.missingCli && ownEnv)) {
-        // Claimed before the first await, so requests arriving meanwhile join instead of starting another.
-        state = { kind: "pending" }
-        waiter.account = undefined
-        recovering = true
-        void current.recover().catch((error) => { if (recovering) update({ kind: "failed", error }) })
-      }
       waiters.add(waiter)
       signal?.addEventListener("abort", abort, { once: true })
-      void waiter.resume()
+      waiter.resume()
       waited = true
       if (!settled) {
         const expire = () => {
           const remaining = deadline - performance.now()
-          if (remaining > 0) timer = setTimeout(expire, remaining)
-          else if (checking) fail(timeout())
-          else void waiter.resume()
+          if (remaining > 0) { timer = setTimeout(expire, remaining); return }
+          // Without an account the connection read itself is stuck; the next request starts another.
+          if (!waiter.account) return update({ kind: "failed", error: timeout() })
+          const { key } = waiter.account
+          timer = setTimeout(() => { fail(timeout()); recheck(key) }, CHECK_MS)
+          waiter.resume()
+          if (settled) recheck(key)
         }
         timer = setTimeout(expire, WAIT_MS)
         if (!visible && noticeTimer === undefined) {
@@ -175,10 +181,11 @@ export function createStartupQueue(
     }
     account = { key }
     recovering = false
+    checks.clear()
     for (const waiter of [...waiters]) {
       waiter.account ??= account
       if (waiter.account.key !== undefined && waiter.account.key !== key) waiter.reject(new Error(ACCOUNT_CHANGED))
-      else void waiter.resume()
+      else waiter.resume()
     }
   }
 
@@ -189,7 +196,7 @@ export function createStartupQueue(
     if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
     if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
     state = next
-    for (const waiter of [...waiters]) void waiter.resume()
+    for (const waiter of [...waiters]) waiter.resume()
   }
 
   return {

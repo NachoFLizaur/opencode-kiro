@@ -219,6 +219,22 @@ test("the message that finds an account switch survives it", async () => {
   expect(calls).toEqual(["on the new account"])
 })
 
+test("a message that joins a recovery is bound to the account it finds", async () => {
+  const server = await failedStart(account("old"))
+  let found!: (value: unknown) => void
+  server.raw.integration.connection.active.mockReturnValueOnce(new Promise((resolve) => { found = resolve }))
+    .mockResolvedValue(account("new"))
+  const first = send(server, "first")
+  await flush()
+  const joined = send(server, "joined")
+  await flush()
+  found(account("new"))
+  await flush()
+  probes[1].resolve(inventory)
+  expect(await Promise.all([first, joined])).toEqual(["answered", "answered"])
+  expect(calls).toEqual(["first", "joined"])
+})
+
 test("a failed connection read during recovery is refused without a host retry", async () => {
   const server = await failedStart()
   server.raw.integration.connection.active.mockRejectedValueOnce(new Error("database is locked"))
@@ -382,5 +398,89 @@ test("an older attempt's list does not release a message whose account is not co
   await flush()
   expect(probes).toHaveLength(3)
   probes[2].resolve(inventory)
+  expect(await next).toBe("answered")
+})
+
+test("a stuck account check fails only its own message and its late answer is ignored", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const first = send(server, "first")
+  await flush()
+  await vi.advanceTimersByTimeAsync(30_000)
+  let late!: (value: unknown) => void
+  server.raw.integration.connection.active.mockResolvedValueOnce(account("current"))
+    .mockReturnValueOnce(new Promise((resolve) => { late = resolve }))
+  probes[0].resolve(inventory)
+  await flush()
+  const second = send(server, "second")
+  await flush()
+  expect(calls).toEqual([])
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(String(await first)).toContain("Kiro did not become ready within 60 seconds")
+  await flush()
+  expect(calls).toEqual(["second"])
+  expect(await second).toBe("answered")
+  late(undefined)
+  await flush()
+  expect(await send(server, "third")).toBe("answered")
+  expect(calls).toEqual(["second", "third"])
+  expect(probes).toHaveLength(1)
+})
+
+/** The first attempt failed for a moment and the second one is still running after 60 seconds. */
+async function slowRetry(options: { signal?: AbortSignal } = {}) {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const first = send(server, "first", options)
+  await flush()
+  probes[0].reject(new Error("temporary discovery failure"))
+  await flush()
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(probes).toHaveLength(2)
+  return { server, first, active: server.raw.integration.connection.active }
+}
+
+test("an aborted message leaves no stuck account check behind", async () => {
+  const abort = new AbortController()
+  const { server, first, active } = await slowRetry({ signal: abort.signal })
+  active.mockReturnValueOnce(new Promise(() => {}))
+  await vi.advanceTimersByTimeAsync(55_000)
+  abort.abort(LOGGED_OUT)
+  expect(await first).toBe(LOGGED_OUT)
+  const next = send(server, "next")
+  await flush()
+  probes[1].resolve(inventory)
+  await flush()
+  expect(calls).toEqual(["next"])
+  expect(await next).toBe("answered")
+})
+
+test("a newly confirmed account replaces a stuck check for the messages still waiting", async () => {
+  const { server, old } = await heldCheck()
+  const next = send(server, "next")
+  await flush()
+  probes[1].resolve(inventory)
+  await flush()
+  expect(calls).toEqual(["old account", "next"])
+  expect(await Promise.all([old, next])).toEqual(["answered", "answered"])
+})
+
+test("an unreadable account refuses a recovering message even while an older attempt runs", async () => {
+  const { server, first, active } = await slowRetry()
+  active.mockRejectedValueOnce(new Error("database is locked")).mockRejectedValueOnce(new Error("still locked"))
+  await vi.advanceTimersByTimeAsync(55_000)
+  expect(String(await first)).toContain("database is locked")
+  expect(String(await send(server, "next"))).toContain("still locked")
+  expect(calls).toEqual([])
+})
+
+test("a stuck connection read during recovery does not hold the next message", async () => {
+  const server = await failedStart()
+  server.raw.integration.connection.active.mockReturnValueOnce(new Promise(() => {}))
+  const first = send(server, "first")
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(String(await first)).toContain("Kiro did not become ready within 60 seconds")
+  const next = send(server, "next")
+  await flush()
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
   expect(await next).toBe("answered")
 })
