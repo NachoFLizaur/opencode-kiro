@@ -37,7 +37,6 @@ export function createStartupQueue(
   let state: StartupState = { kind: "pending" }
   let nonFinalAnswer = false
   let disposed = false
-  let shown = false
   let visible = false
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
   const waiters = new Set<Waiter>()
@@ -135,11 +134,10 @@ export function createStartupQueue(
           else void waiter.resume()
         }
         timer = setTimeout(expire, WAIT_MS)
-        if (!shown && noticeTimer === undefined) {
+        if (!visible && noticeTimer === undefined) {
           noticeTimer = setTimeout(() => {
             noticeTimer = undefined
             if (!disposed && waiters.size && state.kind === "pending") {
-              shown = true
               visible = true
               notify(true)
             }
@@ -151,7 +149,6 @@ export function createStartupQueue(
 
   function update(next: StartupState) {
     if (disposed) return
-    if (next.kind === "pending" && state.kind !== "pending") shown = false
     if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
     if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
     state = next

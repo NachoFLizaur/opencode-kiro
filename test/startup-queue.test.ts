@@ -207,6 +207,21 @@ test("waiting longer than a second logs one starting line, not one per request",
   await Promise.all(readers.map((reader) => reader.cancel()))
 })
 
+test("a later message in the same startup shows the notice again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
+  const server = await setupServer()
+  const { language } = await request(server)
+  const starting = () => vi.mocked(console.error).mock.calls.filter(([line]) => String(line).includes("Kiro is starting…")).length
+  for (const shown of [1, 2]) {
+    const reader = (await language.doStream({ prompt: "stopped" })).stream.getReader()
+    const pending = reader.read()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(starting()).toBe(shown)
+    await reader.cancel()
+    await pending
+  }
+})
+
 test("disposal rejects waiting requests and never sends after a late startup", async () => {
   const server = await setupServer()
   const { language } = await request(server)
