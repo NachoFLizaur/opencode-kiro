@@ -4,7 +4,9 @@ import { createEngineProbe } from "../src/server/engine"
 import { flush, setupServer } from "./helpers/server-harness"
 
 const clients: FakeClient[] = []
-const earlyStops: FakeClient[] = []
+let exit: Promise<void>
+let exited!: () => void
+let failExit!: (error: unknown) => void
 
 class FakeClient {
   running = false
@@ -16,11 +18,11 @@ class FakeClient {
     this.reject = (error) => { this.settled = true; this.running = false; reject(error) }
   })
   start = vi.fn(() => this.started)
-  stop = vi.fn(async () => {
-    if (!this.running && !this.settled) earlyStops.push(this)
+  stop = vi.fn(() => {
+    if (!this.settled) this.reject(new Error("Client stopped"))
     this.running = false
+    return exit
   })
-  isRunning = () => this.running
   getEngineStatus = () => ({ engine: "v3", selection: "default", ready: this.running && this.settled })
   constructor(readonly options: unknown) { clients.push(this) }
 }
@@ -35,19 +37,22 @@ const tick = async (ms = 25) => { await vi.advanceTimersByTimeAsync(ms); await f
 let log: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
-  clients.length = earlyStops.length = 0
+  clients.length = 0
+  exit = new Promise((resolve, reject) => { exited = resolve; failExit = reject })
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
   log = vi.spyOn(console, "error").mockImplementation(() => {})
   vi.mocked(listModels).mockReset().mockResolvedValue([])
 })
 
-test("the probe uses the listing's agent and directory", async () => {
+test("models are listed with the probe's engine while its process is still exiting", async () => {
   await setupServer()
   expect(clients.map((client) => client.options)).toEqual([{ cwd: "/project", agent: "kiro-acp-model-catalog" }])
+  expect(listModels).not.toHaveBeenCalled()
   clients[0]!.resolve()
   await flush()
   expect(clients[0]!.stop).toHaveBeenCalledOnce()
   expect(listModels).toHaveBeenCalledExactlyOnceWith({ cwd: "/project", engine: "v3" })
+  exited()
 })
 
 test.each(["timeout", "logout", "account switch", "disposal"])("%s stops a starting probe before any listing", async (cause) => {
@@ -61,87 +66,66 @@ test.each(["timeout", "logout", "account switch", "disposal"])("%s stops a start
     server.raw.integration.connection.active.mockResolvedValue(next)
     server.credentialChanged()
   }
-  await tick(100)
-  expect(probe!.stop).not.toHaveBeenCalled()
-
-  probe!.running = true
-  await tick()
+  await flush()
   expect(probe!.stop).toHaveBeenCalledOnce()
-  expect(clients).toHaveLength(1)
-
-  probe!.reject(new Error("Client stopped"))
-  await tick()
-  expect(probe!.stop).toHaveBeenCalledTimes(2)
-  expect(earlyStops).toEqual([])
   expect(listModels).not.toHaveBeenCalled()
   expect(clients).toHaveLength(cause === "account switch" ? 2 : 1)
+  exited()
   await cleanup
-  clients[1]?.resolve()
 })
 
-test("a probe that starts anyway after its deadline is stopped and never listed", async () => {
-  await setupServer()
-  await tick(60_000)
-  clients[0]!.resolve()
-  await tick()
-  expect(clients[0]!.stop).toHaveBeenCalledOnce()
-  expect(listModels).not.toHaveBeenCalled()
-})
-
-test("a start that moves on to the other engine after the first stop is stopped again", async () => {
+test("a cancelled probe rejects at once, and the next one does not wait for its process to exit", async () => {
   const probe = createEngineProbe()
   const outcome = expect(probe.run({ cwd: "/project" })).rejects.toMatchObject({ name: "AbortError" })
   await flush()
-  const [client] = clients
-  client!.running = true
   probe.cancel()
-  await tick()
-  expect(client!.stop).toHaveBeenCalledOnce()
-
-  const next = probe.run({ cwd: "/project" })
-  await tick(5_000)
-  expect(clients).toHaveLength(1)
-  client!.resolve()
   await outcome
+  const next = probe.run({ cwd: "/project" })
   await flush()
-  expect(client!.running).toBe(false)
   expect(clients).toHaveLength(2)
   clients[1]!.resolve()
   expect(await next).toMatchObject({ engine: "v3" })
+  expect(clients.map((client) => client.stop.mock.calls.length)).toEqual([1, 1])
   expect(log).not.toHaveBeenCalled()
 })
 
-test("a probe that does not stop in ten seconds is reported before another starts", async () => {
+test("a cancellation in the same step as the start's result still rejects", async () => {
   const probe = createEngineProbe()
-  void probe.run({ cwd: "/project" }).catch(() => {})
+  const outcome = expect(probe.run({ cwd: "/project" })).rejects.toMatchObject({ name: "AbortError" })
   await flush()
-  const next = probe.run({ cwd: "/project" })
-  await tick(9_999)
-  expect(clients).toHaveLength(1)
-  await tick(1)
-  expect(log).toHaveBeenCalledExactlyOnceWith("[opencode-kiro] the previous engine probe is still stopping; starting another")
-  clients[1]!.resolve()
-  expect(await next).toMatchObject({ engine: "v3" })
   clients[0]!.resolve()
-  await tick()
+  probe.cancel()
+  await outcome
   expect(clients[0]!.stop).toHaveBeenCalledOnce()
 })
 
-test("cleanup returns after ten seconds and the late probe is still stopped", async () => {
+test.each(["exits", "fails to stop"])("closing waits until the probe's process %s", async (end) => {
+  const probe = createEngineProbe()
+  const run = probe.run({ cwd: "/project" })
+  await flush()
+  clients[0]!.resolve()
+  await run
+  let closed = false
+  const closing = probe.close().then(() => { closed = true })
+  await tick(1_000)
+  expect(closed).toBe(false)
+  if (end === "exits") exited()
+  else failExit(new Error("still running"))
+  await closing
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test("cleanup returns after two seconds while the probe's process is still exiting", async () => {
   const server = await setupServer()
-  const cleanup = Promise.resolve(server.cleanup())
+  clients[0]!.resolve()
+  await flush()
   let done = false
-  void cleanup.then(() => { done = true })
-  await tick(9_999)
+  void Promise.resolve(server.cleanup()).then(() => { done = true })
+  await tick(1_999)
   expect(done).toBe(false)
   await tick(1)
   expect(done).toBe(true)
-  expect(log).toHaveBeenCalledExactlyOnceWith("[opencode-kiro] an engine probe is still stopping")
-  clients[0]!.resolve()
-  await tick()
-  expect(clients[0]!.stop).toHaveBeenCalledOnce()
-  expect(clients[0]!.running).toBe(false)
-  expect(earlyStops).toEqual([])
+  expect(log).toHaveBeenCalledExactlyOnceWith("[opencode-kiro] active engine: v3 (default)")
 })
 
 test("a credential check that finishes after cleanup starts nothing", async () => {

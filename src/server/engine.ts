@@ -1,4 +1,4 @@
-import type { ACPClient, ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
+import type { ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
 import { ENGINE_RPC } from "../engine-rpc.js"
 import { KIRO_INTEGRATION_ID } from "./auth.js"
@@ -146,47 +146,39 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
 }
 
-const PROBE_STOP_MS = 10_000
-const PROBE_POLL_MS = 25
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+// kiro-cli may need ten seconds to exit; the host kills a standalone server three seconds after asking it to stop.
+const PROBE_CLOSE_MS = 2_000
 
 export type EngineProbe = ReturnType<typeof createEngineProbe>
 
-/** Own the one kiro-cli process a location may start, without a prompt, to learn its default engine. */
+/** Own the kiro-cli process a location may start, without a prompt, to learn its default engine. The answer
+ * does not wait for that process to exit. */
 export function createEngineProbe() {
   let current: AbortController | undefined
   let stopped: Promise<unknown> = Promise.resolve()
 
   const cancel = () => current?.abort()
-  async function stoppedInTime(): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), PROBE_STOP_MS) })
-    try { return await Promise.race([stopped.then(() => true), late]) } finally { clearTimeout(timer) }
-  }
 
   async function attempt(options: ProbeOptions, signal: AbortSignal): Promise<EngineStatus | undefined> {
-    const inTime = await stoppedInTime()
-    signal.throwIfAborted()
-    if (!inTime) console.error("[opencode-kiro] the previous engine probe is still stopping; starting another")
     const sdk = await import("kiro-acp-ai-provider")
     signal.throwIfAborted()
     if (!("ACPClient" in sdk)) return undefined
     // The SDK's own model listing uses this agent, so probing adds no other workspace access.
     const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
     if (!hasEngineStatus(client)) return undefined
-    const started = client.start()
-    const finished = stopAfterStart(client, started, signal)
-    stopped = Promise.allSettled([stopped, finished])
-    let status: EngineStatus | undefined
+    const stop = () => { stopped = Promise.allSettled([stopped, client.stop()]) }
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => { reject(signal.reason); stop() }, { once: true })
+    })
     try {
-      await started
-      status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
-    } finally {
-      await finished
+      await Promise.race([client.start(), cancelled])
       signal.throwIfAborted()
+      const status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
+      if (!status) throw new Error("Kiro engine is not ready for discovery")
+      return status
+    } finally {
+      if (!signal.aborted) stop()
     }
-    if (!status) throw new Error("Kiro engine is not ready for discovery")
-    return status
   }
 
   return {
@@ -198,21 +190,13 @@ export function createEngineProbe() {
       const own = current = new AbortController()
       try { return await attempt(options, own.signal) } finally { if (current === own) current = undefined }
     },
+    /** Waits briefly; a process still exiting has been told to stop and ends on its own. */
     async close(): Promise<void> {
       cancel()
-      if (!await stoppedInTime()) console.error("[opencode-kiro] an engine probe is still stopping")
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise((resolve) => { timer = setTimeout(resolve, PROBE_CLOSE_MS) })
+      await Promise.race([stopped, late])
+      clearTimeout(timer)
     },
   }
-}
-
-// Stopping before the child exists would hang start(), and a stopped v3 start may still go on to v2.
-async function stopAfterStart(client: ACPClient, started: Promise<unknown>, signal: AbortSignal): Promise<void> {
-  let settled = false
-  const settle = started.then(() => {}, () => {}).then(() => { settled = true })
-  await Promise.race([settle, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])
-  while (!settled) {
-    if (client.isRunning()) await client.stop().catch(() => {})
-    await Promise.race([settle, delay(PROBE_POLL_MS)])
-  }
-  await client.stop()
 }

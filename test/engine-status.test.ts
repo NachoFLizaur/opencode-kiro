@@ -12,7 +12,6 @@ vi.mock("kiro-acp-ai-provider", () => ({
     stop = vi.fn(async () => {})
     constructor(readonly options: unknown) { probes.push(this) }
     async start() {}
-    isRunning() { return true }
     getEngineStatus() { return probed }
   },
   createKiroAcp: vi.fn(), listModels: vi.fn(),
@@ -207,14 +206,10 @@ test("with discovery on, calls start no extra probe", async () => {
 
 test.each(["logout", "cleanup"])("%s stops a running status probe without an error", async (reason) => {
   fakeTimers()
-  let running = false
   let settle!: () => void
-  const stop = vi.fn(async () => { running = false; settle() })
-  vi.spyOn(ACPClient.prototype, "start").mockImplementation(() => {
-    running = true
-    return new Promise((_resolve, reject) => { settle = () => reject(new Error("Client stopped")) })
-  })
-  vi.spyOn(ACPClient.prototype, "isRunning").mockImplementation(() => running)
+  const stop = vi.fn(async () => { settle() })
+  vi.spyOn(ACPClient.prototype, "start").mockImplementation(() =>
+    new Promise((_resolve, reject) => { settle = () => reject(new Error("Client stopped")) }))
   const { server, call, status } = await setup({ discover: false })
   await call()
   await vi.advanceTimersByTimeAsync(5_000)
@@ -226,7 +221,7 @@ test.each(["logout", "cleanup"])("%s stops a running status probe without an err
     server.credentialChanged()
     await flush()
   }
-  expect(stop).toHaveBeenCalledTimes(2)
+  expect(stop).toHaveBeenCalledOnce()
   expect(await status()).toBeNull()
   expect(console.error).not.toHaveBeenCalled()
 })
