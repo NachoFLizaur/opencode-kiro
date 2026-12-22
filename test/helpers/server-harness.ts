@@ -100,6 +100,8 @@ export async function flush() {
 export async function setupServer(options: Record<string, unknown> = {}, directory = "/project", rpc?: Plugin.Context["rpc"], connection: unknown = { integrationID: "kiro" }) {
   const streams: Array<ReturnType<typeof eventStream>> = []
   const sdkHooks = new Map<string, (event: unknown) => unknown>()
+  const toolHooks = new Map<string, (event: { id: string; sessionID: string }) => Promise<void>>()
+  const interrupt = vi.fn(async (_input: { sessionID: string }) => ({ interrupted: true }))
   let transform: ((editor: ProviderEditor) => void) | undefined
   const dispose = async () => {}
   const active = vi.fn(async () => connection)
@@ -120,7 +122,13 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       }),
       reload,
     },
-    session: { hook: vi.fn(async () => ({ dispose })) },
+    session: { hook: vi.fn(async () => ({ dispose })), interrupt },
+    tool: {
+      hook: vi.fn(async (name: string, callback: (event: { id: string; sessionID: string }) => Promise<void>) => {
+        toolHooks.set(name, callback)
+        return { dispose }
+      }),
+    },
     aisdk: {
       hook: vi.fn(async (name: string, callback: (event: unknown) => unknown) => {
         sdkHooks.set(name, callback)
@@ -144,6 +152,11 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
     cleanup,
     reload,
     raw,
+    interrupt,
+    startTool: (id: string, sessionID: string) => toolHooks.get("execute.before")!({ id, sessionID }),
+    push(event: unknown) {
+      for (const stream of streams) stream.push(event)
+    },
     transform(editor: ProviderEditor) {
       if (transform === undefined) throw new Error("provider transform not registered")
       transform(editor)

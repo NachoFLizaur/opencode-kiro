@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest"
 import { createKiroAcp, listModels } from "kiro-acp-ai-provider"
 import { createAisdkResources } from "../src/server/aisdk"
 import { registerToolCancellation } from "../src/server/tool-cancellation"
-import { setupServer } from "./helpers/server-harness"
+import { flush, setupServer } from "./helpers/server-harness"
 
 vi.mock("kiro-acp-ai-provider", () => ({ createKiroAcp: vi.fn(), listModels: vi.fn() }))
 afterEach(() => vi.restoreAllMocks())
@@ -112,4 +112,57 @@ test("cleanup suppresses an interrupt queued before disposal", async () => {
   h.resources.toolCancelled!("call-a")
   await h.cleanup()
   expect(h.interrupt).not.toHaveBeenCalled()
+})
+
+/** SDK double that reports `calls` as cancelled while a cancellation is still on the stack. */
+async function cancellingServer(calls: string[]) {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  let listener: ((callId: string) => void) | undefined
+  const report = (ids = calls) => { for (const id of ids) listener?.(id) }
+  const cancelTurn = vi.fn(() => report())
+  vi.mocked(createKiroAcp).mockReset().mockReturnValue({
+    onToolCallCancelled: (next: typeof listener) => { listener = next; return () => { listener = undefined } },
+    cancelTurn,
+    languageModel: () => ({
+      async doStream({ abortSignal }: { abortSignal: AbortSignal }) {
+        abortSignal.addEventListener("abort", () => report())
+        return { stream: new ReadableStream({ cancel: () => report() }) }
+      },
+    }),
+    shutdown: async () => {},
+  } as unknown as KiroACPProvider)
+  const server = await setupServer({ discover: false })
+  const sdk = await server.sdk({})
+  return { server, sdk, cancelTurn, report }
+}
+
+const stopped = (sessionID: string) =>
+  ({ type: "session.execution.interrupted", created: Date.now(), data: { sessionID, reason: "user" } })
+
+test("a user interrupt is not repeated by the cancellations it causes", async () => {
+  const h = await cancellingServer(["completed", "running"])
+  await h.server.startTool("running", "parent")
+  h.server.push(stopped("parent"))
+  await flush()
+  expect(h.cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "parent" })
+  expect(h.server.interrupt).not.toHaveBeenCalled()
+  expect(console.error).not.toHaveBeenCalled()
+  await expect(h.server.startTool("completed", "parent")).resolves.toBeUndefined()
+})
+
+test("a host that stops reading a reply is not interrupted by the cancellations it causes", async () => {
+  const h = await cancellingServer(["running"])
+  const language = await h.server.language(h.sdk, undefined) as {
+    doStream(options: object): Promise<{ stream: ReadableStream }>
+  }
+  const reader = (await language.doStream({})).stream.getReader()
+  void reader.read()
+  await flush()
+  await h.server.startTool("running", "parent")
+  await reader.cancel()
+  await flush()
+  expect(h.server.interrupt).not.toHaveBeenCalled()
+  h.report()
+  await flush()
+  expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
 })

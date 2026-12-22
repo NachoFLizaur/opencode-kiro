@@ -1,11 +1,28 @@
 import type { Plugin } from "@opencode/plugin"
 import type { AisdkResources } from "./aisdk.js"
 
+export type HostTurns = ReturnType<typeof createHostTurns>
+
+/** Host-side turn activity shared by the interrupt listener, the request queue and tool cancellation. */
+export function createHostTurns() {
+  let cancelling = false
+  return {
+    get cancelling() { return cancelling },
+    /** Run a cancellation the host already decided; SDK callbacks fired meanwhile only echo it. */
+    cancel<T>(action: () => T): T {
+      const outer = cancelling
+      cancelling = true
+      try { return action() } finally { cancelling = outer }
+    },
+  }
+}
+
 /** Match cancellation IDs to live calls or deny early dispatch (newest 1024);
  * missing host APIs log instead, and cleanup disables forwarding. */
 export async function registerToolCancellation(
   context: Plugin.Context,
-  resources: AisdkResources
+  resources: AisdkResources,
+  turns: HostTurns = createHostTurns()
 ): Promise<() => Promise<void>> {
   const running = new Map<string, string>()
   const cancelled = new Set<string>()
@@ -13,7 +30,7 @@ export async function registerToolCancellation(
   const canObserve = typeof context.tool?.hook === "function"
   let disposed = false
   resources.toolCancelled = (callId) => {
-    if (disposed) return
+    if (disposed || turns.cancelling) return
     if (!canObserve) {
       console.error(`[opencode-kiro] Kiro cancelled tool ${callId}; host tool hooks unavailable, cannot stop host work`)
       return

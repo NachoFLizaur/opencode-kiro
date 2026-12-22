@@ -1,4 +1,5 @@
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
+import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 
 export type StartupState =
   { kind: "pending"; nonFinalFailure?: boolean } |
@@ -15,7 +16,10 @@ type Waiter = { resume(): void; reject(error: unknown): void }
 
 /** At admission, only a transient reply permits SDK fallback at the deadline;
  * silence times out, known membership applies, and terminal/cancelled/disposed states refuse. */
-export function createStartupQueue(notice: (waiting: boolean) => void = () => {}) {
+export function createStartupQueue(
+  notice: (waiting: boolean) => void = () => {},
+  turns: HostTurns = createHostTurns(),
+) {
   let state: StartupState = { kind: "pending" }
   let nonFinalAnswer = false
   let disposed = false
@@ -127,7 +131,7 @@ export function createStartupQueue(notice: (waiting: boolean) => void = () => {}
           if (key !== "doStream") return method
           return async (options: Parameters<Language["doStream"]>[0]) => {
             const abort = new AbortController()
-            const forward = () => abort.abort(options.abortSignal?.reason ?? cancelled())
+            const forward = () => turns.cancel(() => abort.abort(options.abortSignal?.reason ?? cancelled()))
             const cleanup = () => options.abortSignal?.removeEventListener("abort", forward)
             let reader: ReadableStreamDefaultReader | undefined
             let acquiring: Promise<void> | undefined
@@ -142,7 +146,7 @@ export function createStartupQueue(notice: (waiting: boolean) => void = () => {}
                       Awaited<ReturnType<Language["doStream"]>>
                     >(id, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }]))
                       .then(async (result) => {
-                        if (abort.signal.aborted) { await result.stream.cancel(); return }
+                        if (abort.signal.aborted) { await turns.cancel(() => result.stream.cancel()); return }
                         reader = result.stream.getReader()
                       })
                   }
@@ -162,9 +166,9 @@ export function createStartupQueue(notice: (waiting: boolean) => void = () => {}
                 }
               },
               async cancel() {
-                abort.abort(cancelled())
+                turns.cancel(() => abort.abort(cancelled()))
                 cleanup()
-                if (reader) { try { await reader.cancel() } finally { reader.releaseLock() } }
+                if (reader) { try { await turns.cancel(() => reader!.cancel()) } finally { reader.releaseLock() } }
               },
             }, { highWaterMark: 0 })
             return { stream }

@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import type { AisdkResources } from "./aisdk.js"
+import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 
 type CancellableProvider = KiroACPProvider & {
   cancelTurn(options: { sessionId: string }): unknown
@@ -15,6 +16,7 @@ function canCancelTurn(sdk: KiroACPProvider): sdk is CancellableProvider {
 export function registerInterruptCancellation(
   context: Plugin.Context,
   resources: AisdkResources,
+  turns: HostTurns = createHostTurns(),
 ): () => Promise<void> {
   const abort = new AbortController()
   const iterator = context.event.subscribe({ signal: abort.signal })[Symbol.asyncIterator]()
@@ -26,7 +28,7 @@ export function registerInterruptCancellation(
       if (event.type !== "session.execution.interrupted" || event.data.reason !== "user") continue
       for (const sdk of resources.ownedSdks) {
         try {
-          if (canCancelTurn(sdk)) sdk.cancelTurn({ sessionId: event.data.sessionID })
+          if (canCancelTurn(sdk)) turns.cancel(() => sdk.cancelTurn({ sessionId: event.data.sessionID }))
         } catch (error) {
           console.error("[opencode-kiro] turn cancellation failed", error)
         }
