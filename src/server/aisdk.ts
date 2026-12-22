@@ -88,9 +88,8 @@ function isKiroPackage(pkg: string): boolean {
 //  - everything else (e.g. the host-injected `fetch`): not consumed by
 //    createKiroAcp — dropping unknown keys is the allowlist's point.
 // The `satisfies` clause is the compile pin: an SDK key rename breaks the
-// build here. `engine` is a local extension until the SDK pin supports it;
-// 3.3.2 ignores it at runtime.
-type ProviderSettings = KiroACPProviderSettings & Pick<KiroPluginOptions, "engine">
+// build here.
+type ProviderSettings = KiroACPProviderSettings
 
 const SETTINGS_ALLOWLIST = [
   "cwd",

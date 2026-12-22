@@ -316,7 +316,7 @@ export function createDiscover(
         const options = {
           cwd: state.cwd,
           ...(engine === undefined ? {} : { engine }),
-        } satisfies ListModelsOptions & Pick<KiroPluginOptions, "engine">
+        } satisfies ListModelsOptions
         return listModels(options)
       })()
       const discovered = await Promise.race([probe, probeDeadline(gen, probe)])
