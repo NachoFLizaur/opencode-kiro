@@ -297,13 +297,9 @@ export async function registerAisdkHook(
     const owned = Array.from(resources.ownedSdks)
     resources.ownedSdks.clear()
     resources.cache.clear()
-    for (const sdk of owned) {
-      try {
-        await sdk.shutdown()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
+    // Each one can take many seconds, and the host may be killed before all of them have ended.
+    const results = await Promise.allSettled(owned.map(async (sdk) => sdk.shutdown()))
+    for (const result of results) if (result.status === "rejected") errors.push(result.reason)
 
     if (errors.length > 0) throw new AggregateError(errors, "kiro aisdk cleanup failures")
   }
