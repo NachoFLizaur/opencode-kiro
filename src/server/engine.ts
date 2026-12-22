@@ -1,4 +1,4 @@
-import type { KiroACPProvider } from "kiro-acp-ai-provider"
+import type { ACPClient, ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
 import { ENGINE_RPC } from "../engine-rpc.js"
 
@@ -87,21 +87,68 @@ export async function supportsEngineStatus(): Promise<boolean> {
   }
 }
 
-/** Resolve discovery without a prompt, preserving explicit choices and old-SDK defaults. */
-export async function resolveDiscoveryEngine(
-  cwd: string,
-): Promise<EngineStatus | undefined> {
-  const sdk = await import("kiro-acp-ai-provider")
-  if (!("ACPClient" in sdk)) return undefined
-  const client = new sdk.ACPClient({ cwd })
-  const statusClient = client as typeof client & { getEngineStatus?: () => unknown }
-  if (typeof statusClient.getEngineStatus !== "function") return undefined
-  try {
-    await client.start()
-    const status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
-    if (!status) throw new Error("Kiro engine is not ready for discovery")
-    return status
-  } finally {
-    await client.stop()
+const PROBE_STOP_MS = 10_000
+const PROBE_POLL_MS = 25
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+export type EngineProbe = ReturnType<typeof createEngineProbe>
+
+/** Own the one kiro-cli process a location may start, without a prompt, to learn its default engine. */
+export function createEngineProbe() {
+  let current: AbortController | undefined
+  let stopped: Promise<unknown> = Promise.resolve()
+
+  const cancel = () => current?.abort()
+  async function stoppedInTime(): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), PROBE_STOP_MS) })
+    try { return await Promise.race([stopped.then(() => true), late]) } finally { clearTimeout(timer) }
   }
+
+  return {
+    cancel,
+    /** Resolve undefined on SDKs without engine status; reject once cancelled or superseded. */
+    async run(options: Pick<ACPClientOptions, "cwd" | "env">): Promise<EngineStatus | undefined> {
+      cancel()
+      const { signal } = current = new AbortController()
+      const inTime = await stoppedInTime()
+      signal.throwIfAborted()
+      if (!inTime) console.error("[opencode-kiro] the previous engine probe is still stopping; starting another")
+      const sdk = await import("kiro-acp-ai-provider")
+      signal.throwIfAborted()
+      if (!("ACPClient" in sdk)) return undefined
+      // The SDK's own model listing uses this agent, so probing adds no other workspace access.
+      const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
+      if (typeof client.getEngineStatus !== "function") return undefined
+      const started = client.start()
+      const finished = stopAfterStart(client, started, signal)
+      stopped = Promise.allSettled([stopped, finished])
+      let status: EngineStatus | undefined
+      try {
+        await started
+        status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
+      } finally {
+        await finished
+        signal.throwIfAborted()
+      }
+      if (!status) throw new Error("Kiro engine is not ready for discovery")
+      return status
+    },
+    async close(): Promise<void> {
+      cancel()
+      if (!await stoppedInTime()) console.error("[opencode-kiro] an engine probe is still stopping")
+    },
+  }
+}
+
+// Stopping before the child exists would hang start(), and a stopped v3 start may still go on to v2.
+async function stopAfterStart(client: ACPClient, started: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  let settled = false
+  const settle = started.then(() => {}, () => {}).then(() => { settled = true })
+  await Promise.race([settle, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])
+  while (!settled) {
+    if (client.isRunning()) await client.stop().catch(() => {})
+    await Promise.race([settle, delay(PROBE_POLL_MS)])
+  }
+  await client.stop()
 }

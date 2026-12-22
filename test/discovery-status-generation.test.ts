@@ -25,6 +25,7 @@ test("a startup completed after generation invalidation cannot announce an engin
   started({ agentInfo: { name: "fake", version: "1" }, agentCapabilities: {} })
   await pending
   expect(stop).toHaveBeenCalledOnce()
+  expect(listModels).not.toHaveBeenCalled()
   expect(reportEngine).not.toHaveBeenCalled()
   expect(reload).not.toHaveBeenCalled()
 })

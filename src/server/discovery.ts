@@ -15,7 +15,7 @@ import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
-import { resolveDiscoveryEngine, supportsEngineStatus, type EngineStatus } from "./engine.js"
+import { createEngineProbe, supportsEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import type { StartupState } from "./startup.js"
@@ -73,6 +73,8 @@ export interface DiscoveryState {
   startup?: (state: StartupState) => void
   connectionKey?: string
   routeBeforeDiscovery?: boolean
+  engineProbe?: EngineProbe
+  disposed?: boolean
   snapshot: readonly ModelWithEfforts[] | undefined
   generation: number
   inflight: Promise<void> | undefined
@@ -108,6 +110,7 @@ function cancelRetry(state: DiscoveryState): void {
 }
 
 function clearDiscoveryTimers(state: DiscoveryState): void {
+  state.engineProbe?.cancel()
   if (state.probeTimer !== undefined) {
     clearTimeout(state.probeTimer)
     state.probeTimer = undefined
@@ -235,6 +238,7 @@ export function createDiscover(
   context: Plugin.Context,
   state: DiscoveryState,
 ): (reason: string) => Promise<void> {
+  const engineProbe = (state.engineProbe ??= createEngineProbe())
   const connectionKey = (value: unknown): string | undefined => {
     if (typeof value !== "object" || value === null) return undefined
     const connection = value as { type?: unknown; id?: unknown; name?: unknown }
@@ -287,6 +291,7 @@ export function createDiscover(
         if (state.probeTimer === timer) state.probeTimer = undefined
         void probe.then((discovered) => publish(gen, discovered)).catch(() => {})
         reject(new DiscoveryDeadlineError(`no response after ${DISCOVERY_TIMEOUT_MS / 1000}s`))
+        engineProbe.cancel()
       }, DISCOVERY_TIMEOUT_MS)
       state.probeTimer = timer
       const settle = (): void => {
@@ -298,11 +303,13 @@ export function createDiscover(
   }
 
   async function runDiscovery(gen: number, attempt: number): Promise<void> {
+    if (state.disposed) return
     try {
       const { listModels } = await import("kiro-acp-ai-provider")
       const probe = (async () => {
-        const resolved = state.options.engine === undefined ? await resolveDiscoveryEngine(state.cwd) : undefined
-        if (resolved && gen === state.generation) state.reportEngine?.(resolved)
+        const resolved = state.options.engine === undefined ? await engineProbe.run({ cwd: state.cwd }) : undefined
+        if (gen !== state.generation) throw new Error("Kiro discovery was superseded")
+        if (resolved) state.reportEngine?.(resolved)
         const engine = state.options.engine ?? resolved?.engine
         const options = {
           cwd: state.cwd,
@@ -490,6 +497,7 @@ export async function registerDiscovery(
     // alone would leave a scheduled retry or probe deadline pending (fired as
     // a no-op later), so the timers are cleared explicitly.
     state.generation += 1
+    state.disposed = true
     clearDiscoveryTimers(state)
 
     const errors: unknown[] = []
@@ -508,6 +516,7 @@ export async function registerDiscovery(
       }
     }
 
+    await state.engineProbe?.close()
     if (errors.length > 0) throw new AggregateError(errors, "kiro discovery cleanup failures")
   }
 }
