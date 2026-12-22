@@ -234,7 +234,8 @@ async function verifyAccount(context: Plugin.Context, state: DiscoveryState): Pr
   let active: unknown
   do {
     expected = state.connectionKey
-    try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) } catch (error) { throw checkFailed(error) }
+    try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) }
+    catch (error) { throw checkFailed(error) }
   } while (expected !== state.connectionKey) // discovery moved to another account meanwhile
   const refusal = accountRefusal(active, expected)
   if (refusal) throw refusal
@@ -264,7 +265,7 @@ export function createDiscover(
   const engineProbe = (state.engineProbe ??= createEngineProbe())
   const ready = () =>
     state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
-  // Clears the running attempt first: a request that reacts to the failure must not join it.
+  // Drops the running attempt first, so no later request joins it.
   const fail = (error: unknown, missingCli = false) => {
     state.inflight = undefined
     cancelRetry(state)
@@ -356,8 +357,8 @@ export function createDiscover(
       if (terminal) fail(error, missingCli)
       else if (state.snapshot !== undefined || delay === undefined) ready()
       else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
-      const next =
-        delay === undefined ? `giving up until the next ${terminal ? "message or " : ""}credential change` : `retrying in ${delay / 1000}s`
+      const restart = terminal ? "message or credential change" : "credential change"
+      const next = delay === undefined ? `giving up until the next ${restart}` : `retrying in ${delay / 1000}s`
       console.error(
         `${LOG_PREFIX} model discovery failed for ${state.cwd} (attempt ${attempt + 1}/${RETRY_BACKOFF_MS.length + 1}): ${describeError(error)}; ${next}`,
       )
@@ -412,11 +413,11 @@ export function createDiscover(
     if (!active) {
       clearDiscoveryTimers(state)
       state.generation += 1
-      const announced = state.snapshot !== undefined || state.connectionKey !== undefined || state.inflight !== undefined
+      const known = [state.snapshot, state.connectionKey, state.inflight].some((value) => value !== undefined)
       state.snapshot = undefined
       state.connectionKey = undefined
       fail(new Error(LOGGED_OUT))
-      if (announced) await reload()
+      if (known) await reload()
       return
     }
 
@@ -526,7 +527,7 @@ export async function registerDiscovery(
   })
 
   // setup kick-off: one coalesced discovery, fire-and-forget so setup does
-  // not block on model listing; discover() never rejects past this guard.
+  // not block on the connection read or model listing.
   // `discover: false` gates only this setup-time kick-off — the event-driven
   // path (listenToHostEvents → discover) stays live so a user who logs in later
   // still gets models.

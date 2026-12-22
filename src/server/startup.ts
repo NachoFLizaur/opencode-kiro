@@ -27,8 +27,8 @@ export interface StartupSource {
 }
 type Waiter = { resume(): Promise<void>; reject(error: unknown): void }
 
-/** At admission, only a transient reply permits SDK fallback at the deadline;
- * silence times out, known membership applies, and terminal/cancelled/disposed states refuse. */
+/** Holds requests until discovery answers. A final failure refuses all of them, and the next request
+ * starts discovery again. At the deadline a request is sent only if discovery had failed temporarily. */
 export function createStartupQueue(
   notice: (waiting: boolean) => void = () => {},
   turns: HostTurns = createHostTurns(),
@@ -66,7 +66,9 @@ export function createStartupQueue(
     const models = state.kind === "ready" ? state.models : undefined
     if (expired && (!nonFinalAnswer || models)) throw timeout()
     if (state.kind === "pending" && !expired) return false
-    if (models && !models.some((model) => model.modelId === id)) throw new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`)
+    if (models && !models.some((model) => model.modelId === id)) {
+      throw new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`)
+    }
     return true
   }
 
