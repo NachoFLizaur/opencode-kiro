@@ -187,6 +187,12 @@ export function createStartupQueue(
               async pull(controller) {
                 try {
                   if (!acquiring) {
+                    abort.signal.addEventListener("abort", () => {
+                      if (!options.abortSignal?.aborted) return
+                      // The model may never settle its own read after an abort.
+                      controller.error(abort.signal.reason)
+                      void reader?.cancel(abort.signal.reason).catch(() => {})
+                    }, { once: true })
                     options.abortSignal?.addEventListener("abort", forward, { once: true })
                     if (options.abortSignal?.aborted) forward()
                     acquiring = run<

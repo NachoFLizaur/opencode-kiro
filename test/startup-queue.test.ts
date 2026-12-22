@@ -222,6 +222,60 @@ test("a later message in the same startup shows the notice again", async () => {
   }
 })
 
+test.each(["queued", "sent"])("an abort settles the pending read of a %s message", async (stage) => {
+  let cancelled: unknown
+  vi.mocked(createKiroAcp).mockImplementation(() => ({
+    languageModel: () => ({
+      doStream: async () => {
+        calls.push({ id: "", prompt: stage })
+        return { stream: new ReadableStream({ cancel(reason) { cancelled = reason } }) }
+      },
+    }),
+    shutdown: vi.fn(async () => {}),
+  }) as unknown as KiroACPProvider)
+  const server = await setupServer()
+  const { language } = await request(server)
+  const abort = new AbortController()
+  const reader = (await language.doStream({ prompt: stage, abortSignal: abort.signal })).stream.getReader()
+  const reason = new Error("stopped by the user")
+  const outcome = expect(reader.read()).rejects.toBe(reason)
+  await flush()
+  if (stage === "sent") discover(inventory)
+  await flush()
+  abort.abort(reason)
+  await outcome
+  await flush()
+  expect(calls).toHaveLength(stage === "sent" ? 1 : 0)
+  expect(cancelled).toBe(stage === "sent" ? reason : undefined)
+})
+
+test("cancelling a sent message cancels the model's stream once", async () => {
+  const cancel = vi.fn()
+  let signal: AbortSignal | undefined
+  vi.mocked(createKiroAcp).mockImplementation(() => ({
+    languageModel: () => ({
+      doStream: async (options: { abortSignal?: AbortSignal }) => {
+        signal = options.abortSignal
+        return { stream: new ReadableStream({ start(controller) { controller.enqueue("partial") }, cancel }) }
+      },
+    }),
+    shutdown: vi.fn(async () => {}),
+  }) as unknown as KiroACPProvider)
+  const server = await setupServer()
+  const { language } = await request(server)
+  const reader = (await language.doStream({ prompt: "sent" })).stream.getReader()
+  const first = reader.read()
+  await flush()
+  discover(inventory)
+  expect(await first).toEqual({ value: "partial", done: false })
+  const second = reader.read()
+  await flush()
+  await reader.cancel()
+  expect(await second).toEqual({ value: undefined, done: true })
+  expect(signal?.aborted).toBe(true)
+  expect(cancel).toHaveBeenCalledOnce()
+})
+
 test("disposal rejects waiting requests and never sends after a late startup", async () => {
   const server = await setupServer()
   const { language } = await request(server)
