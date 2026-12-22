@@ -14,6 +14,7 @@ type ProbeOptions = Pick<ACPClientOptions, "cwd" | "env">
 
 // Lets a call that uses the provider's own client report first.
 const STATUS_PROBE_DELAY_MS = 5_000
+const STATUS_PROBE_FAILURES = 3
 
 export type EngineReporter = ReturnType<typeof createEngineReporter>
 
@@ -26,6 +27,7 @@ export function createEngineReporter(
   let source: KiroACPProvider | undefined
   let disposed = false
   let probeTimer: ReturnType<typeof setTimeout> | undefined
+  let failures = 0
   let emit: ((status: EngineStatus) => Promise<void>) | undefined
   /** Forget a status whose provider process has since stopped. */
   const read = () => {
@@ -54,10 +56,15 @@ export function createEngineReporter(
     try {
       const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
       observe(provider, readEngineStatus(provider))
-      if (active && !disposed && !current && !options.probe?.busy()) report(await options.probe?.run(settings))
+      if (!active || disposed || current || options.probe?.busy()) return
+      report(await options.probe?.run(settings))
+      failures = 0
     } catch (error) {
       if ((error as Error | undefined)?.name === "AbortError") return
+      failures++
       console.error("[opencode-kiro] could not determine the active engine", error)
+    } finally {
+      probeTimer = undefined
     }
   }
   return {
@@ -80,7 +87,9 @@ export function createEngineReporter(
     succeeded(provider: KiroACPProvider, settings: ProbeOptions) {
       if (disposed || read() || !hasEngineStatus(provider.getClient?.())) return
       if (options.engine) publish({ engine: options.engine, selection: "explicit", ready: true })
-      else if (options.probe) probeTimer ??= setTimeout(() => void probeStatus(provider, settings), STATUS_PROBE_DELAY_MS)
+      else if (options.probe && failures < STATUS_PROBE_FAILURES) {
+        probeTimer ??= setTimeout(() => void probeStatus(provider, settings), STATUS_PROBE_DELAY_MS)
+      }
     },
   }
 }

@@ -142,6 +142,44 @@ test("without discovery, calls without tools show the default engine after a sin
   expect(listModels).not.toHaveBeenCalled()
 })
 
+test("a failed status probe is tried again after a later successful call, one at a time", async () => {
+  fakeTimers()
+  const { call, status } = await setup({ discover: false })
+  let reject!: (error: unknown) => void
+  const start = vi.spyOn(ACPClient.prototype, "start").mockImplementationOnce(() => new Promise((_resolve, no) => { reject = no }))
+  await call()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await flush()
+  expect(probes).toHaveLength(1)
+  await call()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(probes).toHaveLength(1)
+  reject(new Error("kiro-cli exited"))
+  await flush()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(probes).toHaveLength(1)
+  expect(await status()).toBeNull()
+
+  await call()
+  await call()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await flush()
+  expect(await status()).toEqual(v3)
+  expect(start).toHaveBeenCalledTimes(2)
+})
+
+test("a status probe that keeps failing stops after three attempts", async () => {
+  fakeTimers()
+  const { call } = await setup({ discover: false })
+  vi.spyOn(ACPClient.prototype, "start").mockRejectedValue(new Error("kiro-cli exited"))
+  for (let i = 0; i < 6; i++) {
+    await call()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await flush()
+  }
+  expect(probes).toHaveLength(3)
+})
+
 test.each(["the provider became ready", "Kiro was signed out", "cleanup ran"])("no status probe starts once %s", async (reason) => {
   fakeTimers()
   const { server, call, status } = await setup({ discover: false })
