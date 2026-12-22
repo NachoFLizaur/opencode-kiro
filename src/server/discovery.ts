@@ -69,6 +69,8 @@ export interface KiroPluginOptions {
 export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
+  /** Changes with every setup, so the host drops models it cached for a disposed one. */
+  instance?: string
   reportEngine?: (status: EngineStatus) => void
   startup?: (update: StartupUpdate) => void
   connectionKey?: string
@@ -205,6 +207,7 @@ function applyProviderSettings(
       cwd: state.cwd,
       agent: state.options.agent,
       mcpTimeout: state.options.mcpTimeout,
+      instance: state.instance,
       ...(state.options.engine !== undefined ? { engine: state.options.engine } : {}),
       ...(state.options.stall !== undefined ? { stall: state.options.stall } : {}),
     }
@@ -490,6 +493,7 @@ export async function registerDiscovery(
   const state: DiscoveryState = {
     cwd: location.directory,
     options,
+    instance: crypto.randomUUID(),
     reportEngine,
     startup,
     engineProbe,

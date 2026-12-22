@@ -79,7 +79,7 @@ describe("engine provider settings", () => {
 
       expect(settings).toEqual({
         retained: true, contextWindows: { "model-a": 200_000 }, cwd: server.directory,
-        engine: "v3", agent: "custom", mcpTimeout: 12, stall,
+        engine: "v3", agent: "custom", mcpTimeout: 12, stall, instance: expect.any(String),
       })
       expect(provider.records.get("kiro")!.models.size).toBe(discovery === "empty" ? 0 : BUNDLED_KIRO_MODELS.length)
       await server.sdk(settings)

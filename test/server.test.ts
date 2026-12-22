@@ -414,7 +414,7 @@ function expectBundledProvider(
     ...Provider.Info.empty(Provider.ID.make("kiro")),
     name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider", activation: "auto",
     settings: {
-      cwd: h.directory, agent: "opencode", mcpTimeout: 45, ...options,
+      cwd: h.directory, agent: "opencode", mcpTimeout: 45, instance: expect.any(String), ...options,
     },
   })
   expect(record.models.size).toBe(28)
@@ -1256,7 +1256,7 @@ describe("discovery: provider editor contract", () => {
         ...Provider.Info.empty(Provider.ID.make("kiro")),
         name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
         settings: {
-          retained: true, cwd: h.directory, agent: "custom", mcpTimeout: 12,
+          retained: true, cwd: h.directory, agent: "custom", mcpTimeout: 12, instance: expect.any(String),
           ...(stall ? { stall } : {}),
         },
       })
@@ -1304,7 +1304,7 @@ describe("discovery: provider editor contract", () => {
       ...Provider.Info.empty(Provider.ID.make("kiro")),
       name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
       settings: {
-        cwd: h.directory, agent: "opencode", mcpTimeout: 45,
+        cwd: h.directory, agent: "opencode", mcpTimeout: 45, instance: expect.any(String),
       },
     })
     await cleanup()
