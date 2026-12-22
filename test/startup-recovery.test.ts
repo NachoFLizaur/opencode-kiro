@@ -14,6 +14,7 @@ vi.mock("kiro-acp-ai-provider", () => ({
 }))
 
 const MISSING_CLI = "No kiro-cli executable on an absolute PATH entry outside the current directory"
+const ownEnv = { env: { PATH: "/opt/kiro/bin" } }
 const inventory: ModelWithEfforts[] = [{ modelId: "claude-haiku-5.5", name: "Haiku", runtimeEfforts: [] }]
 const calls: string[] = []
 let probes: Array<{ resolve(models: ModelWithEfforts[]): void; reject(error: unknown): void }> = []
@@ -238,8 +239,20 @@ test("a failed start stays idle until a message or credential change arrives", a
   expect(vi.getTimerCount()).toBe(0)
 })
 
+test("the missing-CLI text inside another failure does not skip a failed discovery", async () => {
+  const server = await setupServer()
+  const waiting = send(server, "own environment", ownEnv)
+  await flush()
+  probes[0].reject(new Error(`Process exited (code=1)\n\nkiro-cli stderr:\n${MISSING_CLI}`))
+  await flush()
+  expect(calls).toEqual([])
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
+  expect(await waiting).toBe("answered")
+})
+
 const CHANGED = "Kiro account changed during startup; retry this message."
-const ownEnv = { env: { PATH: "/opt/kiro/bin" } }
 
 /** One message of account "old" with its own environment, held in its account check. */
 async function heldCheck() {

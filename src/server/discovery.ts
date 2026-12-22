@@ -16,7 +16,7 @@ import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } fro
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
-import { isEngineRefusal, isMissingCli, isNotLoggedInMessage } from "./retry.js"
+import { isEngineRefusal, isNotLoggedInMessage, MISSING_CLI } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupSource, type StartupState } from "./startup.js"
 
@@ -347,7 +347,7 @@ export function createDiscover(
     } catch (error) {
       // superseded mid-flight: the outcome no longer matters, stay silent
       if (gen !== state.generation) return
-      const missingCli = isMissingCli(describeError(error))
+      const missingCli = describeError(error).startsWith(MISSING_CLI)
       const terminal = missingCli || isEngineRefusal(describeError(error)) || isNotLoggedInMessage(error)
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
       if (terminal) fail(error, missingCli)

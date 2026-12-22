@@ -47,10 +47,8 @@ const POLICY_CAUSES = new Set([
   "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
 ])
 
-/** The SDK found no kiro-cli in the environment it was given. */
-export function isMissingCli(message: string): boolean {
-  return message.includes("No kiro-cli executable on ")
-}
+/** How the SDK's own error starts when the environment it was given has no kiro-cli. */
+export const MISSING_CLI = "No kiro-cli executable on "
 
 function isStartupRefusal(message: string): boolean {
   return message.startsWith(STARTUP_TIMEOUT) || message.startsWith(STARTUP_CHECK_FAILED) ||
@@ -60,7 +58,7 @@ function isStartupRefusal(message: string): boolean {
 
 function isPermanent(message: string): boolean {
   return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) ||
-    isMissingCli(message) || message.includes("Unknown model id: ")
+    message.includes(MISSING_CLI) || message.includes("Unknown model id: ")
 }
 
 function isPolicyRefusal(message: string): boolean {
