@@ -72,7 +72,10 @@ function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
 // `discover` is not false) -> registerLogoutDetector (provider-scoped
 // `context` session hook probing kiro-cli's auth state) -> registerRetryGuard
 // (provider-scoped `retry` session hook that stops retries of not-logged-in
-// failures) -> registerAisdkHook (plugin-owned createKiroAcp provider) ->
+// failures) -> registerToolCancellation (tool hooks matching Kiro's
+// cancellations to host calls) -> registerAisdkHook (plugin-owned createKiroAcp
+// provider) -> registerInterruptCancellation (event listener that cancels Kiro
+// turns the user stopped; last, so cleanup stops it before the providers) ->
 // return the one aggregated, idempotent cleanup.
 //
 // The logout detector is built before registerAuth because the login flow

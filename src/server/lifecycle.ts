@@ -8,7 +8,7 @@
 // track, via the typed resource records those modules own (kept nested rather
 // than flattened so auth.ts/discovery.ts keep sole ownership of their fields):
 // - cwd / snapshot / generation / inflight  -> discovery.state
-// - eventIterator / eventTask               -> discovery
+// - stopEvents                              -> discovery
 // - loginChild / pollTimer / cancelPoll     -> auth
 // - stage / memo / follow-up timer          -> logout
 // - ownedSdks                               -> aisdk
@@ -47,12 +47,13 @@ export function createServerState(): ServerState {
 // covers its own resource contract internally with the same attempt-all
 // discipline: auth (kill login child, clear poll timer, settle pending poll,
 // dispose the integration registration), discovery (final generation bump so
-// pending discoveries are discarded, stop/await the event iterator via
-// return(), await the event task, dispose the provider transform), logout
-// (cancel the follow-up timer, drop in-flight probe results, dispose the
-// session hook registration), retry guard (dispose its session hook
-// registration; it holds no other resource), aisdk (dispose the hook
-// registration, shutdown() each owned provider exactly once).
+// pending discoveries are discarded, stop/await the event listener, dispose
+// the provider transform), logout (cancel the follow-up timer, drop in-flight
+// probe results, dispose the session hook registration), retry guard (dispose
+// its session hook registration; it holds no other resource), tool
+// cancellation (dispose its tool hooks), aisdk (dispose the hook registration,
+// shutdown() each owned provider exactly once), interrupts (stop/await the
+// event listener).
 // Sub-AggregateErrors are flattened so the combined report lists every
 // underlying failure once.
 async function disposeAll(disposers: ReadonlyArray<() => void | Promise<void>>): Promise<void> {
