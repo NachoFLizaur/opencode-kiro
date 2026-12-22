@@ -16,8 +16,12 @@
 import type { Plugin } from "@opencode/plugin"
 import { type AisdkResources, createAisdkResources } from "./aisdk.js"
 import { type AuthResources, createAuthResources } from "./auth.js"
+import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 import { type DiscoveryResources, createDiscoveryResources } from "./discovery.js"
 import { type LogoutState, createLogoutState } from "./logout.js"
+
+// Leaves steps that wait for STOP_WAIT_MS themselves the time to report their errors.
+const CLEANUP_MS = STOP_WAIT_MS + 500
 
 export interface ServerState {
   auth: AuthResources
@@ -57,12 +61,10 @@ export function createServerState(): ServerState {
 // Sub-AggregateErrors are flattened so the combined report lists every
 // underlying failure once.
 async function disposeAll(disposers: ReadonlyArray<() => void | Promise<void>>): Promise<void> {
-  // Started together, in reverse order: ending kiro-cli takes seconds, and the host may be killed before that.
-  const results = await Promise.allSettled([...disposers].reverse().map(async (dispose) => dispose()))
-  const errors = results.flatMap((result) => {
-    if (result.status === "fulfilled") return []
-    return result.reason instanceof AggregateError ? result.reason.errors : [result.reason]
-  })
+  // Started together, in reverse order: the host may be killed before slow steps have ended.
+  const steps = [...disposers].reverse().map(async (dispose) => dispose())
+  const errors = (await settleWithin(CLEANUP_MS, "a cleanup step", steps))
+    .flatMap((error) => error instanceof AggregateError ? error.errors : [error])
   if (errors.length > 0) throw new AggregateError(errors, "kiro server cleanup failures")
 }
 

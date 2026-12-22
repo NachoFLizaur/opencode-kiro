@@ -20,6 +20,7 @@ import type {
 // including dependency names the packaging tests reject).
 import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
+import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
 import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
 import { cancelled, modelUnavailable } from "./startup.js"
@@ -280,26 +281,16 @@ export async function registerAisdkHook(
 
   return async () => {
     resources.closed = true
-    const errors: unknown[] = []
-
-    // drain the disposer list before disposing (same discipline as ownedSdks)
+    // drain both lists before disposing so a second cleanup pass can never
+    // dispose or shutdown() the same instance twice
     const disposeHooks = resources.disposeHooks.splice(0)
-    for (const dispose of disposeHooks) {
-      try {
-        await dispose()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-
-    // drain the registry before shutting down so a second cleanup pass (or a
-    // failure mid-loop) can never shutdown() the same instance twice
     const owned = Array.from(resources.ownedSdks)
     resources.ownedSdks.clear()
     resources.cache.clear()
-    // Each one can take many seconds, and the host may be killed before all of them have ended.
-    const results = await Promise.allSettled(owned.map(async (sdk) => sdk.shutdown()))
-    for (const result of results) if (result.status === "rejected") errors.push(result.reason)
+    const errors = await settleWithin(STOP_WAIT_MS, "Kiro provider shutdown", [
+      ...disposeHooks.map(async (dispose) => dispose()),
+      ...owned.map(async (sdk) => sdk.shutdown()),
+    ])
 
     if (errors.length > 0) throw new AggregateError(errors, "kiro aisdk cleanup failures")
   }

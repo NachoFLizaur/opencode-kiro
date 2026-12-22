@@ -2,6 +2,7 @@ import type { ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
 import { ENGINE_RPC } from "../engine-rpc.js"
 import { KIRO_INTEGRATION_ID } from "./auth.js"
+import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 
 export interface EngineStatus {
   engine: "v2" | "v3"
@@ -146,9 +147,6 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
 }
 
-// kiro-cli may need ten seconds to exit; the host kills a standalone server three seconds after asking it to stop.
-const PROBE_CLOSE_MS = 2_000
-
 export type EngineProbe = ReturnType<typeof createEngineProbe>
 
 /** Own the kiro-cli process a location may start, without a prompt, to learn its default engine. The answer
@@ -193,10 +191,7 @@ export function createEngineProbe() {
     /** Waits briefly; a process still exiting has been told to stop and ends on its own. */
     async close(): Promise<void> {
       cancel()
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise((resolve) => { timer = setTimeout(resolve, PROBE_CLOSE_MS) })
-      await Promise.race([stopped, late])
-      clearTimeout(timer)
+      await settleWithin(STOP_WAIT_MS, "engine probe stop", [stopped])
     },
   }
 }
