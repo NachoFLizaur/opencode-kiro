@@ -24,7 +24,9 @@ import {
 
 const LOG_PREFIX = "[opencode-kiro]"
 
-// Retain older SDK login guidance alongside the stable CLI phrase checked below.
+// kiro-cli's own phrase starts a text, a line or a sentence; other tools' stderr has it mid-sentence.
+const NOT_LOGGED_IN = /(?:^\s*|[.:]\s+)not logged in\b/im
+// Retain older SDK login guidance alongside that phrase.
 const NOT_LOGGED_IN_PHRASES: readonly string[] = [
   "Not logged in. Run 'kiro-cli login'",
   "does not appear logged in",
@@ -108,7 +110,7 @@ export function isNotLoggedInMessage(value: unknown): boolean {
         ? (value as { message?: unknown }).message
         : undefined
   return typeof message === "string" &&
-    (/\bnot logged in\b/i.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
+    (NOT_LOGGED_IN.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
 }
 
 async function loadSdkMatcher(): Promise<NotLoggedInMatcher> {

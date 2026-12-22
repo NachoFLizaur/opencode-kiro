@@ -22,7 +22,16 @@ test.each(LOGGED_OUT_MESSAGES)("login text refuses retries even when SDK classif
   }
 })
 
-test.each(["Already logged in", "Not logging in", "Service temporarily unavailable", "Kiro engine is not ready"])(
+test("the SDK's own login text in an error is recognized", () => {
+  expect(isNotLoggedInMessage("Authentication required. Not logged in.")).toBe(true)
+  expect(isNotLoggedInMessage("Kiro stopped\n\nkiro-cli stderr:\nNot logged in")).toBe(true)
+})
+
+test.each([
+  "Request initialize timed out. Recent stderr: npm notice you are not logged in to the registry",
+  "Process exited (code=1)\n\nkiro-cli stderr:\ngh: you are not logged in to github.com",
+  "Already logged in", "Not logging in", "Service temporarily unavailable", "Kiro engine is not ready",
+])(
   "unrelated text retains the host retry decision: %s", async (message) => {
     expect(isNotLoggedInMessage(message)).toBe(false)
     const decision = { retry: true as const, delay: 1_000 }
