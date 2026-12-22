@@ -14,6 +14,8 @@ import {
 const IDS = [
   "amazon-ergo",
   "auto",
+  "claude-fable-5.1",
+  "claude-fable-5.2",
   "claude-haiku-4.5",
   "claude-haiku-5.5",
   "claude-opus-4.5",
@@ -34,6 +36,7 @@ const IDS = [
   "gpt-6-luna",
   "gpt-6.2-astra",
   "grok-4.7",
+  "kimi-k3",
   "minimax-m2.1",
   "minimax-m2.5",
   "qwen3-coder-next",
@@ -62,10 +65,10 @@ describe("Kiro model files", () => {
 })
 
 describe("bundled Kiro models", () => {
-  test("pins the twenty-five unique ids in order and excludes runtime-only models", () => {
+  test("pins the twenty-eight unique ids in order and excludes runtime-only models", () => {
     const ids = BUNDLED_KIRO_MODELS.map((entry) => entry.id)
     expect(ids).toEqual(IDS)
-    expect(new Set(ids).size).toBe(25)
+    expect(new Set(ids).size).toBe(28)
     expect(ids).not.toContain("future-model")
   })
 
@@ -197,6 +200,19 @@ describe("bundled Kiro models", () => {
       name: "Grok 4.7", family: "grok", releaseDate: "2026-09-21",
       temperature: true, context: 500000, output: 64000,
       inputModalities: ["text", "image"], efforts: ["low", "medium", "high", "xhigh"],
+    })
+    for (const [version, releaseDate] of [["5.1", "2026-09-01"], ["5.2", "2026-11-09"]]) {
+      expect(entries.get(`claude-fable-${version}`)).toEqual({
+        id: `claude-fable-${version}`, name: `Claude Fable ${version}`, family: "claude-fable", releaseDate,
+        temperature: false, toolCall: true, context: 1000000, output: 64000,
+        inputModalities: ["text", "image"], outputModalities: ["text"],
+        efforts: ["low", "medium", "high", "xhigh", "max"],
+      })
+    }
+    expect(entries.get("kimi-k3")).toEqual({
+      id: "kimi-k3", name: "Kimi K3", family: "kimi", releaseDate: "2026-07-16",
+      temperature: false, toolCall: true, context: 1000000, output: 64000,
+      inputModalities: ["text", "image"], outputModalities: ["text"], efforts: ["low", "high", "max"],
     })
     for (const id of ["gpt-5.6-sol", "gpt-5.6-terra"]) {
       expect(entries.get(id)).toMatchObject({ context: 986000, output: 64000, temperature: true })

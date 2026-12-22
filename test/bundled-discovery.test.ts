@@ -21,7 +21,7 @@ beforeEach(() => {
   }) as unknown as KiroACPProvider)
 })
 
-test("an empty host catalogue has 25 configured Kiro routes before discovery answers", async () => {
+test("an empty host catalogue has 28 configured Kiro routes before discovery answers", async () => {
   vi.mocked(listModels).mockReturnValue(new Promise(() => {}))
   const server = await setupServer()
   const catalog = providerEditor()
@@ -35,6 +35,9 @@ test("an empty host catalogue has 25 configured Kiro routes before discovery ans
   expect(record.provider.settings).not.toHaveProperty("contextWindows")
   expect(record.provider.settings).not.toHaveProperty("trustAllTools")
   expect(record.models.get("claude-haiku-5.5")!.limit).toEqual({ context: 1_000_000, output: 128_000 })
+  for (const id of ["claude-fable-5.1", "claude-fable-5.2", "kimi-k3"]) {
+    expect(record.models.get(id)?.limit).toEqual({ context: 1_000_000, output: 64_000 })
+  }
 })
 
 test("account discovery removes stale bundled entries and adds new model ids without replacing the provider", async () => {

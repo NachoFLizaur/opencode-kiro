@@ -71,10 +71,10 @@ describe("Kiro model file loading", () => {
     }])
   })
 
-  test("loads twenty-five models from the repository", () => {
+  test("loads twenty-eight models from the repository", () => {
     const models = loadKiroModels(fileURLToPath(new URL("../models/", import.meta.url)))
-    expect(models).toHaveLength(25)
-    expect(new Set(models.map(({ id }) => id)).size).toBe(25)
+    expect(models).toHaveLength(28)
+    expect(new Set(models.map(({ id }) => id)).size).toBe(28)
   })
 
   test("the build ignores a model directory from the environment", async () => {

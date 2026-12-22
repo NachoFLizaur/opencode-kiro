@@ -1,0 +1,24 @@
+# models.dev base: anthropic/claude-fable-5-1
+name = "Claude Fable 5.1"
+description = "Claude model for demanding reasoning and long-horizon agentic work"
+family = "claude-fable"
+release_date = "2026-09-01"
+last_updated = "2026-09-01"
+attachment = true
+reasoning = true
+temperature = false
+tool_call = true
+knowledge = "2026-06"
+open_weights = false
+
+[[reasoning_options]]
+type = "effort"
+values = ["low", "medium", "high", "xhigh", "max"]
+
+[limit]
+context = 1_000_000
+output = 64_000
+
+[modalities]
+input = ["text", "image"]
+output = ["text"]

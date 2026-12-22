@@ -417,7 +417,7 @@ function expectBundledProvider(
       cwd: h.directory, agent: "opencode", mcpTimeout: 45, ...options,
     },
   })
-  expect(record.models.size).toBe(25)
+  expect(record.models.size).toBe(28)
   expect([...record.models.values()]).toEqual(bundledModelInfos(Provider.ID.make("kiro")))
   return record
 }
@@ -714,7 +714,7 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     h.providerTransform(provider.editor)
     const before = expectBundledProvider(provider, h, { agent: "custom", mcpTimeout: 12, stall })
     expect(add).toHaveBeenCalledTimes(1)
-    expect(add.mock.calls[0]![0].models).toHaveLength(25)
+    expect(add.mock.calls[0]![0].models).toHaveLength(28)
 
     resolveModels([runtime("claude-sonnet-4.6")])
     await flush()
@@ -1329,7 +1329,7 @@ describe("discovery: provider editor contract", () => {
     expect(add).toHaveBeenCalledTimes(1)
     expect(update.mock.calls).toEqual([["kiro", expect.any(Function)]])
     expect(updateModel).not.toHaveBeenCalled()
-    expect(removeModel).toHaveBeenCalledTimes(result === "empty" ? 25 : 0)
+    expect(removeModel).toHaveBeenCalledTimes(result === "empty" ? 28 : 0)
     expect(h.raw.provider.reload).toHaveBeenCalledTimes(result === "empty" ? 1 : 0)
     await cleanup()
   })
