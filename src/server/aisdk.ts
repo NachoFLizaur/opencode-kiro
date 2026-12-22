@@ -18,6 +18,7 @@ import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } 
 // including dependency names the packaging tests reject).
 import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
+import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
 import { observeEngineModel, type EngineStatus } from "./engine.js"
 
 // bare package name — core normalizes `Provider.Info.package`
@@ -243,7 +244,11 @@ export async function registerAisdkHook(
         const id = String(event.model.modelID)
         // Invalid windows leave the SDK's context default intact.
         const configured = (event.options.contextWindows as Record<string, unknown> | null | undefined)?.[id]
-        const contextWindow = [configured, event.model.limit?.context].find(isWindow)
+        // The host fills a missing limit with exactly these values, which say nothing about the model.
+        const limit = event.model.limit
+        const placeholder = limit?.context === 200_000 && limit.output === 32_000 &&
+          !BUNDLED_KIRO_MODELS.some((model) => model.id === id)
+        const contextWindow = [configured, placeholder ? undefined : limit?.context].find(isWindow)
         const overrides: KiroACPModelOverrides | undefined =
           effort === undefined && contextWindow === undefined ? undefined : {
             ...(effort === undefined ? {} : { effort }),
