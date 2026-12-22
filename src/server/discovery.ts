@@ -73,7 +73,6 @@ export interface DiscoveryState {
   startup?: (state: StartupState) => void
   connectionKey?: string
   engineProbe?: EngineProbe
-  disposed?: boolean
   snapshot: readonly ModelWithEfforts[] | undefined
   generation: number
   inflight: Promise<void> | undefined
@@ -327,7 +326,6 @@ export function createDiscover(
   }
 
   async function runDiscovery(gen: number, attempt: number): Promise<void> {
-    if (state.disposed) return
     try {
       const sdk = await import("kiro-acp-ai-provider")
       const probe = (async () => {
@@ -539,7 +537,6 @@ export async function registerDiscovery(
     // alone would leave a scheduled retry or probe deadline pending (fired as
     // a no-op later), so the timers are cleared explicitly.
     state.generation += 1
-    state.disposed = true
     clearDiscoveryTimers(state)
 
     const errors: unknown[] = []

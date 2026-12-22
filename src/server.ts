@@ -112,7 +112,9 @@ const plugin: Plugin.Plugin = {
       state.disposers.push(
         await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated()),
       )
-      state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report, startup.update, engineProbe))
+      state.disposers.push(
+        await registerDiscovery(context, state.discovery, options, engine.report, startup.update, engineProbe),
+      )
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
       state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
       state.disposers.push(await registerToolCancellation(context, state.aisdk, turns))

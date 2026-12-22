@@ -16,7 +16,8 @@ export const MODEL_UNAVAILABLE = "is not available for the connected account aft
 const WAIT_MS = 60_000
 const CHECK_MS = 5_000
 const timeout = () => new Error(`${STARTUP_TIMEOUT} Check Kiro sign-in and engine availability, then retry.`)
-const cancelled = () => new DOMException(STARTUP_CANCELLED, "AbortError")
+export const cancelled = () => new DOMException(STARTUP_CANCELLED, "AbortError")
+export const modelUnavailable = (id: string) => new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`)
 type Language = ReturnType<KiroACPProvider["languageModel"]>
 /** What the queue asks of discovery. */
 export interface StartupSource {
@@ -66,9 +67,7 @@ export function createStartupQueue(
     const models = state.kind === "ready" ? state.models : undefined
     if (expired && (!nonFinalAnswer || models)) throw timeout()
     if (state.kind === "pending" && !expired) return false
-    if (models && !models.some((model) => model.modelId === id)) {
-      throw new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`)
-    }
+    if (models && !models.some((model) => model.modelId === id)) throw modelUnavailable(id)
     return true
   }
 

@@ -22,6 +22,7 @@ import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
 import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
+import { cancelled, modelUnavailable } from "./startup.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -185,13 +186,14 @@ export async function registerAisdkHook(
     "sdk",
     async (event: SdkHookEvent) => {
       if (!isKiroPackage(event.package)) return
-      if (resources.closed) throw new DOMException("Kiro startup was cancelled", "AbortError")
+      if (resources.closed) throw cancelled()
 
       // sanitize before keying: the host spreads model settings into
       // event.options and injects `fetch`; only the allowlisted subset plus
       // the constant clientInfo may configure a provider, and the key derives
       // from that same merged object.
-      const { engine: otherEngine = options.engine, agent = options.agent, ...sanitized } = sanitizeSettings(event.options)
+      const { engine: otherEngine = options.engine, agent = options.agent, ...sanitized } =
+        sanitizeSettings(event.options)
       if (!warned && (otherEngine !== options.engine || agent !== options.agent)) {
         warned = true
         console.error("[opencode-kiro] ignoring engine/agent from provider or model settings; set them in the plugin options")
@@ -203,7 +205,7 @@ export async function registerAisdkHook(
       if (sdk === undefined) {
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
         // Recheck disposal and the cache after import to avoid duplicate providers.
-        if (resources.closed) throw new DOMException("Kiro startup was cancelled", "AbortError")
+        if (resources.closed) throw cancelled()
         sdk = key === undefined ? undefined : resources.cache.get(key)
         if (sdk === undefined) {
           sdk = createKiroAcp(settings as ProviderSettings)
@@ -260,7 +262,7 @@ export async function registerAisdkHook(
         const observe = (status: EngineStatus | undefined) => engine?.observe(provider, status)
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, observe, () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
-          if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
+          if (!modelAvailable(id)) throw modelUnavailable(id)
         }, () => engine?.succeeded(provider,
           { cwd: event.options.cwd, env: event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
         if (startup) event.language = startup.wrap(event.language, id, event.options.env !== undefined)
