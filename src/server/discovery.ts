@@ -10,6 +10,9 @@
 // runtime modelIds, or an exception leave the previous provider data untouched.
 // A probe that fails or exceeds its deadline is reported on stderr and retried
 // with bounded backoff while the connection stays active.
+// The last successful discovery is kept in plugin storage, which outlives the
+// server. Setup publishes it before the first probe answers, so a session
+// started right after a server start finds its Kiro model.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Integration, Model, Plugin } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ModelWithEfforts } from "kiro-acp-ai-provider"
@@ -89,6 +92,64 @@ const LOG_PREFIX = "[opencode-kiro]"
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+// plugin storage key of the last successful discovery
+export const MODELS_STORAGE_KEY = "models"
+
+function hasUniqueIds(models: readonly ModelWithEfforts[]): boolean {
+  return new Set(models.map((model) => model.modelId)).size === models.length
+}
+
+function isSavedModel(value: unknown): value is ModelWithEfforts {
+  if (typeof value !== "object" || value === null) return false
+  const { modelId, name, description, runtimeEfforts, baselineEffort } = value as Record<string, unknown>
+  return (
+    typeof modelId === "string" &&
+    typeof name === "string" &&
+    (description === undefined || typeof description === "string") &&
+    Array.isArray(runtimeEfforts) &&
+    runtimeEfforts.every((effort) => typeof effort === "string") &&
+    (baselineEffort === undefined || typeof baselineEffort === "string")
+  )
+}
+
+// a saved list that is missing, malformed, has duplicate ids or cannot be read
+// is ignored: the setup probe still publishes the live list (fail open)
+async function loadSavedModels(context: Plugin.Context): Promise<readonly ModelWithEfforts[] | undefined> {
+  try {
+    const saved: unknown = await context.storage.get(MODELS_STORAGE_KEY)
+    if (!Array.isArray(saved) || !saved.every(isSavedModel) || !hasUniqueIds(saved)) return undefined
+    return saved
+  } catch {
+    return undefined
+  }
+}
+
+// undefined removes the saved list. A failed write only costs the next
+// server start its early catalog, so it is reported and never thrown.
+async function saveModels(
+  context: Plugin.Context,
+  models: readonly ModelWithEfforts[] | undefined,
+): Promise<void> {
+  try {
+    if (models === undefined) {
+      await context.storage.remove(MODELS_STORAGE_KEY)
+      return
+    }
+    await context.storage.set(
+      MODELS_STORAGE_KEY,
+      models.map(({ modelId, name, description, runtimeEfforts, baselineEffort }) => ({
+        modelId,
+        name,
+        ...(description !== undefined ? { description } : {}),
+        runtimeEfforts: [...runtimeEfforts],
+        ...(baselineEffort !== undefined ? { baselineEffort } : {}),
+      })),
+    )
+  } catch (error) {
+    console.error(`${LOG_PREFIX} could not update the saved model list: ${describeError(error)}`)
+  }
 }
 
 function cancelRetry(state: DiscoveryState): void {
@@ -232,15 +293,16 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
 
 // discovery operation factory. The returned `discover(reason)`:
 // 1. re-checks `connection.active("kiro")` — not active → cancel any pending
-//    retry, clear snapshot, bump generation (invalidates in-flight
-//    completions), reload
+//    retry, clear snapshot and the saved list, bump generation (invalidates
+//    in-flight completions), reload
 // 2. coalesces onto an existing in-flight discovery
 // 3. runs `listModels({ cwd })` under a captured generation token, bounded by
 //    DISCOVERY_TIMEOUT_MS
 // 4. validates unique case-sensitive modelIds; duplicates/exceptions → keep
 //    previous snapshot, no reload of partial data (fail open)
 // 5. discards stale completions (`gen !== state.generation`) silently
-// 6. atomically replaces the snapshot, then reloads (outside the transform)
+// 6. atomically replaces the snapshot, reloads (outside the transform), then
+//    saves it for the next server start
 //
 // Retry invariant. A failed or timed-out probe schedules the next attempt
 // after RETRY_BACKOFF_MS[attempt]. The oracle for every attempt is the pair
@@ -264,8 +326,7 @@ export function createDiscover(
   async function publish(gen: number, discovered: readonly ModelWithEfforts[]): Promise<void> {
     // stale: logout, a newer discovery or cleanup bumped the generation mid-flight
     if (gen !== state.generation) return
-    const uniqueIds = new Set(discovered.map((model) => model.modelId))
-    if (uniqueIds.size !== discovered.length) {
+    if (!hasUniqueIds(discovered)) {
       console.error(
         `${LOG_PREFIX} model discovery for ${state.cwd} returned duplicate model ids; catalog left unchanged`,
       )
@@ -274,6 +335,8 @@ export function createDiscover(
     cancelRetry(state)
     state.snapshot = discovered
     await context.provider.reload()
+    // a logout or a newer probe during the reload owns the saved list now
+    if (gen === state.generation) await saveModels(context, discovered)
   }
 
   // rejects once the probe deadline passes. The SDK promise cannot be
@@ -352,6 +415,7 @@ export function createDiscover(
       cancelRetry(state)
       state.generation += 1
       state.snapshot = undefined
+      await saveModels(context, undefined)
       await context.provider.reload()
       return
     }
@@ -425,9 +489,10 @@ async function consumeEvents(
   }
 }
 
-// register the provider transform + event consumer and kick off one coalesced
-// initial discovery when Kiro is already connected and `options.discover` is
-// not false. Returns one disposer that invalidates pending generations, clears
+// register the provider transform + event consumer, seed the snapshot from the
+// saved list when Kiro is already connected, and kick off one coalesced
+// initial discovery when it is connected and `options.discover` is not false.
+// Returns one disposer that invalidates pending generations, clears
 // the probe/retry timers, stops/awaits the event consumer, and unregisters the
 // transform. An in-flight `listModels` has no documented cancellation — it is
 // not awaited; the final generation bump guarantees its completion is
@@ -451,6 +516,11 @@ export async function registerDiscovery(
   }
   resources.state = state
 
+  // a session can start as soon as setup returns, seconds before the setup
+  // probe answers; the saved list fills that window
+  const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
+  if (active) state.snapshot = await loadSavedModels(context)
+
   const discover = createDiscover(context, state)
 
   const registration = await context.provider.transform((editor) =>
@@ -467,7 +537,7 @@ export async function registerDiscovery(
   // `discover: false` gates only this setup-time kick-off — the event-driven
   // path (consumeEvents → discover) stays live so a user who logs in later
   // still gets models.
-  if (options.discover && (await context.integration.connection.active(KIRO_INTEGRATION_ID))) {
+  if (options.discover && active) {
     void discover("setup").catch(() => {})
   }
 

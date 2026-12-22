@@ -9,6 +9,7 @@ import { createKiroAcp, listModels, verifyAuthAsync } from "kiro-acp-ai-provider
 import { isKiroNotLoggedInError } from "kiro-acp-ai-provider"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import serverPlugin from "../src/server"
+import { MODELS_STORAGE_KEY } from "../src/server/discovery"
 import {
   LOGOUT_FOLLOW_UP_MS,
   LOGOUT_MEMO_MS,
@@ -260,8 +261,11 @@ const tmpDirs: string[] = []
  * `options` is absent by default (the key is not even present), so every
  * default-path test exercises the `context.options ?? {}` guard in
  * src/server.ts. Option tests opt in via `makeMockContext({ options: {...} })`.
+ *
+ * `storage` backs `context.storage`; pass the same map to two contexts to
+ * model a server restart that keeps plugin storage.
  */
-function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
+function makeMockContext(init: { options?: Record<string, unknown>; storage?: Map<string, unknown> } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "kiro-v2-test-"))
   tmpDirs.push(directory)
 
@@ -303,6 +307,7 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
   const integrationReload = vi.fn(async () => {})
   const active = vi.fn(async (): Promise<unknown> => undefined)
   const events = createEventStream()
+  const stored = init.storage ?? new Map<string, unknown>()
 
   const raw = {
     integration: {
@@ -340,6 +345,15 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
       }),
     },
     event: { subscribe: vi.fn(() => events.iterable) },
+    storage: {
+      get: vi.fn(async (key: string): Promise<unknown> => structuredClone(stored.get(key))),
+      set: vi.fn(async (key: string, value: unknown) => {
+        stored.set(key, structuredClone(value))
+      }),
+      remove: vi.fn(async (key: string) => {
+        stored.delete(key)
+      }),
+    },
     // present only when a test opts in — see the docblock above
     ...(init.options !== undefined ? { options: init.options } : {}),
   }
@@ -775,6 +789,105 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     expect(provider.providers.size).toBe(0)
 
     await cleanup()
+  })
+
+  test("a restarted server publishes the saved model list before its probe answers; logout forgets it", async () => {
+    const storage = new Map<string, unknown>()
+    const first = makeMockContext({ storage })
+    first.active.mockResolvedValue({ integrationID: "kiro" })
+    mockListModels.mockResolvedValue([runtime("model-a", { runtimeEfforts: ["high"], baselineEffort: "high" })])
+    const firstCleanup = await runSetup(first)
+    await flush()
+    await firstCleanup()
+
+    const h = makeMockContext({ storage })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    mockListModels.mockImplementation(() => new Promise<ModelWithEfforts[]>(() => {}))
+    const cleanup = await runSetup(h)
+
+    // no flush: the first transform after setup already carries the saved list
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const model = provider.providers.get("kiro")?.models.get("model-a")
+    expect(model).toMatchObject({ modelID: "model-a", settings: { effort: "high" } })
+    expect(model!.variants).toEqual([{ id: "high", settings: { effort: "high" } }])
+
+    h.active.mockResolvedValue(undefined)
+    h.events.push(kiroEvent())
+    await flush()
+    expect(storage.has(MODELS_STORAGE_KEY)).toBe(false)
+
+    await cleanup()
+  })
+
+  test("a logout while discovery reloads leaves no saved model list", async () => {
+    const storage = new Map<string, unknown>()
+    const h = makeMockContext({ storage })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    mockListModels.mockResolvedValue([runtime("model-a")])
+    let finishReload!: () => void
+    h.reload.mockImplementationOnce(() => new Promise<void>((resolve) => (finishReload = resolve)))
+    const cleanup = await runSetup(h)
+    await flush() // the setup probe answered; its reload is still running
+
+    h.active.mockResolvedValue(undefined)
+    h.events.push(kiroEvent())
+    await flush()
+    finishReload()
+    await flush()
+
+    expect(storage.has(MODELS_STORAGE_KEY)).toBe(false)
+
+    await cleanup()
+  })
+
+  test.each([
+    { name: "logged out at setup", saved: [runtime("model-a")], active: undefined },
+    { name: "malformed", saved: [{ modelId: 7 }], active: { integrationID: "kiro" } },
+    { name: "duplicate ids", saved: [runtime("dupe"), runtime("dupe")], active: { integrationID: "kiro" } },
+  ])("a saved model list that is $name is not published", async ({ saved, active }) => {
+    const h = makeMockContext({ storage: new Map([[MODELS_STORAGE_KEY, saved]]) })
+    h.active.mockResolvedValue(active)
+    mockListModels.mockImplementation(() => new Promise<ModelWithEfforts[]>(() => {}))
+    const cleanup = await runSetup(h)
+
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    expect(provider.providers.size).toBe(0)
+
+    await cleanup()
+  })
+
+  test("storage failures never break setup, discovery or logout", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const h = makeMockContext({ storage: new Map([[MODELS_STORAGE_KEY, [runtime("saved")]]]) })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    for (const method of [h.raw.storage.get, h.raw.storage.set, h.raw.storage.remove]) {
+      method.mockRejectedValue(new Error("storage down"))
+    }
+    mockListModels.mockResolvedValue([runtime("live")])
+    const cleanup = await runSetup(h)
+
+    // the live probe still publishes, once, with no retry
+    await flush()
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    expect([...provider.providers.get("kiro")!.models.keys()]).toEqual(["live"])
+    expect(mockListModels).toHaveBeenCalledTimes(1)
+    expect(h.reload).toHaveBeenCalledTimes(1)
+
+    h.active.mockResolvedValue(undefined)
+    h.events.push(kiroEvent())
+    await flush()
+    expect(h.reload).toHaveBeenCalledTimes(2)
+    const afterLogout = makeProviderEditor()
+    h.providerTransform(afterLogout.editor)
+    expect(afterLogout.providers.size).toBe(0)
+    // the failed save and the failed removal are each reported once
+    expect(errorSpy.mock.calls.filter(([line]) => String(line).includes("saved model list"))).toHaveLength(2)
+
+    await cleanup()
+    errorSpy.mockRestore()
   })
 
   test("stale discovery completing after logout is discarded by the generation guard", async () => {

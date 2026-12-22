@@ -104,7 +104,7 @@ directory; omit the `options` object entirely to get the defaults.
 |---|---|---|---|
 | `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
 | `mcpTimeout` | number | `45` | MCP tool-call timeout, in **minutes** |
-| `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. Discovery triggered by login/credential events still runs. |
+| `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. The list saved by an earlier discovery still loads. Discovery triggered by login/credential events still runs. |
 | `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
@@ -390,7 +390,9 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   metadata preserved, effort variants projected, fail-open on any discovery error. Each probe runs under a
   generation token: a logout, a newer probe, or a retry bumps the generation, and a
   result that arrives for an older generation is discarded instead of overwriting the
-  catalog.
+  catalog. The last successful list is kept in plugin storage and published at the next
+  server start before the first probe answers, so a session that starts right away still
+  finds its Kiro model. Logout removes the saved list.
 - **Provider ownership (AISDK hooks)**: the plugin's `sdk` hook constructs the provider
   from `kiro-acp-ai-provider` with the plugin-supplied settings (identifying itself to
   kiro-cli as `opencode-kiro`) and sets it as the event's SDK, so the Kiro provider is
