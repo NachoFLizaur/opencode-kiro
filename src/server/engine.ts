@@ -1,6 +1,7 @@
 import type { ACPClient, ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
 import { ENGINE_RPC } from "../engine-rpc.js"
+import { KIRO_INTEGRATION_ID } from "./auth.js"
 
 export interface EngineStatus {
   engine: "v2" | "v3"
@@ -9,13 +10,22 @@ export interface EngineStatus {
   fallbackReason?: string
 }
 
+type ProbeOptions = Pick<ACPClientOptions, "cwd" | "env">
+
+// Lets a call that uses the provider's own client report first.
+const STATUS_PROBE_DELAY_MS = 5_000
+
 export type EngineReporter = ReturnType<typeof createEngineReporter>
 
 /** Report changes through logs/RPC, never provider reloads; disposal disables notices. */
-export function createEngineReporter(context: Plugin.Context, options: { engine?: "v2" | "v3" } = {}) {
+export function createEngineReporter(
+  context: Plugin.Context,
+  options: { engine?: "v2" | "v3"; probe?: EngineProbe } = {},
+) {
   let current: EngineStatus | undefined
   let source: KiroACPProvider | undefined
   let disposed = false
+  let probeTimer: ReturnType<typeof setTimeout> | undefined
   let emit: ((status: EngineStatus) => Promise<void>) | undefined
   /** Forget a status whose provider process has since stopped. */
   const read = () => {
@@ -28,9 +38,33 @@ export function createEngineReporter(context: Plugin.Context, options: { engine?
     console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
     void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
   }
+  /** A probe says which engine would start; a running provider knows better. */
+  const report = (status: EngineStatus | undefined) => {
+    if (disposed || !status) return
+    read()
+    if (!source) publish(status)
+  }
+  const observe = (provider: KiroACPProvider, status: EngineStatus | undefined) => {
+    if (disposed) return
+    if (!status) { read(); return }
+    source = provider
+    publish(status)
+  }
+  const probeStatus = async (provider: KiroACPProvider, settings: ProbeOptions) => {
+    try {
+      const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
+      observe(provider, readEngineStatus(provider))
+      if (active && !disposed && !current && !options.probe?.busy()) report(await options.probe?.run(settings))
+    } catch (error) {
+      if ((error as Error | undefined)?.name === "AbortError") return
+      console.error("[opencode-kiro] could not determine the active engine", error)
+    }
+  }
   return {
     read,
-    dispose: () => { disposed = true; emit = undefined },
+    report,
+    observe,
+    dispose: () => { disposed = true; emit = undefined; clearTimeout(probeTimer) },
     async register(): Promise<() => Promise<void>> {
       if (typeof context.rpc?.register !== "function") return async () => {}
       try {
@@ -42,22 +76,11 @@ export function createEngineReporter(context: Plugin.Context, options: { engine?
         return async () => {}
       }
     },
-    /** A probe says which engine would start; a running provider knows better. */
-    report(status: EngineStatus | undefined) {
-      if (disposed || !status) return
-      read()
-      if (!source) publish(status)
-    },
-    observe(provider: KiroACPProvider, status: EngineStatus | undefined) {
-      if (disposed) return
-      if (!status) { read(); return }
-      source = provider
-      publish(status)
-    },
     /** Calls without tools run on a client the provider does not expose, so its own status may stay unknown. */
-    succeeded(provider: KiroACPProvider) {
+    succeeded(provider: KiroACPProvider, settings: ProbeOptions) {
       if (disposed || read() || !hasEngineStatus(provider.getClient?.())) return
       if (options.engine) publish({ engine: options.engine, selection: "explicit", ready: true })
+      else if (options.probe) probeTimer ??= setTimeout(() => void probeStatus(provider, settings), STATUS_PROBE_DELAY_MS)
     },
   }
 }
@@ -143,34 +166,39 @@ export function createEngineProbe() {
     try { return await Promise.race([stopped.then(() => true), late]) } finally { clearTimeout(timer) }
   }
 
+  async function attempt(options: ProbeOptions, signal: AbortSignal): Promise<EngineStatus | undefined> {
+    const inTime = await stoppedInTime()
+    signal.throwIfAborted()
+    if (!inTime) console.error("[opencode-kiro] the previous engine probe is still stopping; starting another")
+    const sdk = await import("kiro-acp-ai-provider")
+    signal.throwIfAborted()
+    if (!("ACPClient" in sdk)) return undefined
+    // The SDK's own model listing uses this agent, so probing adds no other workspace access.
+    const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
+    if (!hasEngineStatus(client)) return undefined
+    const started = client.start()
+    const finished = stopAfterStart(client, started, signal)
+    stopped = Promise.allSettled([stopped, finished])
+    let status: EngineStatus | undefined
+    try {
+      await started
+      status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
+    } finally {
+      await finished
+      signal.throwIfAborted()
+    }
+    if (!status) throw new Error("Kiro engine is not ready for discovery")
+    return status
+  }
+
   return {
     cancel,
+    busy: () => current !== undefined,
     /** Resolve undefined on SDKs without engine status; reject once cancelled or superseded. */
-    async run(options: Pick<ACPClientOptions, "cwd" | "env">): Promise<EngineStatus | undefined> {
+    async run(options: ProbeOptions): Promise<EngineStatus | undefined> {
       cancel()
-      const { signal } = current = new AbortController()
-      const inTime = await stoppedInTime()
-      signal.throwIfAborted()
-      if (!inTime) console.error("[opencode-kiro] the previous engine probe is still stopping; starting another")
-      const sdk = await import("kiro-acp-ai-provider")
-      signal.throwIfAborted()
-      if (!("ACPClient" in sdk)) return undefined
-      // The SDK's own model listing uses this agent, so probing adds no other workspace access.
-      const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
-      if (!hasEngineStatus(client)) return undefined
-      const started = client.start()
-      const finished = stopAfterStart(client, started, signal)
-      stopped = Promise.allSettled([stopped, finished])
-      let status: EngineStatus | undefined
-      try {
-        await started
-        status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
-      } finally {
-        await finished
-        signal.throwIfAborted()
-      }
-      if (!status) throw new Error("Kiro engine is not ready for discovery")
-      return status
+      const own = current = new AbortController()
+      try { return await attempt(options, own.signal) } finally { if (current === own) current = undefined }
     },
     async close(): Promise<void> {
       cancel()

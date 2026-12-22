@@ -453,6 +453,7 @@ export async function registerDiscovery(
   options: KiroPluginOptions,
   reportEngine?: (status: EngineStatus) => void,
   startup?: (state: StartupState) => void,
+  engineProbe?: EngineProbe,
 ): Promise<() => Promise<void>> {
   // per-location cwd from a public location-bearing response — never
   // process.cwd() at module load, and never a plugin option
@@ -462,6 +463,7 @@ export async function registerDiscovery(
     options,
     reportEngine,
     startup,
+    engineProbe,
     routeBeforeDiscovery: await supportsEngineStatus(),
     snapshot: undefined,
     generation: 0,

@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
-import { createKiroAcp, listModels, type KiroACPProvider } from "kiro-acp-ai-provider"
+import { ACPClient, createKiroAcp, listModels, type KiroACPProvider } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
 import { ENGINE_RPC } from "../src/engine-rpc"
 import { flush, setupServer } from "./helpers/server-harness"
@@ -114,4 +114,81 @@ test("an SDK without engine status claims no engine", async () => {
   const { call, status } = await setup({ engine: "v3", discover: false })
   await call()
   expect(await status()).toBeNull()
+})
+
+const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+const probeOptions = { cwd: "/project", env: { KIRO_PROFILE: "work" }, agent: "kiro-acp-model-catalog" }
+
+test("without discovery, calls without tools show the default engine after a single probe", async () => {
+  fakeTimers()
+  probed = v2
+  const { call, status } = await setup({ discover: false })
+  fail = new Error("not logged in")
+  await expect(call()).rejects.toBe(fail)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(probes).toEqual([])
+  fail = undefined
+  await call()
+  await call()
+  await vi.advanceTimersByTimeAsync(4_999)
+  expect(probes).toEqual([])
+  await vi.advanceTimersByTimeAsync(1)
+  await flush()
+  expect(await status()).toEqual(v2)
+  await call()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(probes.map(({ options }) => options)).toEqual([probeOptions])
+  expect(probes[0]!.stop).toHaveBeenCalledOnce()
+  expect(listModels).not.toHaveBeenCalled()
+})
+
+test.each(["the provider became ready", "Kiro was signed out", "cleanup ran"])("no status probe starts once %s", async (reason) => {
+  fakeTimers()
+  const { server, call, status } = await setup({ discover: false })
+  await call()
+  if (reason === "the provider became ready") main = v2
+  if (reason === "Kiro was signed out") server.raw.integration.connection.active.mockResolvedValue(undefined)
+  if (reason === "cleanup ran") await server.cleanup()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await flush()
+  expect(probes).toEqual([])
+  expect(await status()).toEqual(reason === "the provider became ready" ? v2 : null)
+})
+
+test("with discovery on, calls start no extra probe", async () => {
+  fakeTimers()
+  const { call, status } = await setup()
+  main = v3
+  await call()
+  main = { ...v3, ready: false }
+  await call()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(await status()).toBeNull()
+  expect(probes).toHaveLength(1)
+})
+
+test.each(["logout", "cleanup"])("%s stops a running status probe without an error", async (reason) => {
+  fakeTimers()
+  let running = false
+  let settle!: () => void
+  const stop = vi.fn(async () => { running = false; settle() })
+  vi.spyOn(ACPClient.prototype, "start").mockImplementation(() => {
+    running = true
+    return new Promise((_resolve, reject) => { settle = () => reject(new Error("Client stopped")) })
+  })
+  vi.spyOn(ACPClient.prototype, "isRunning").mockImplementation(() => running)
+  const { server, call, status } = await setup({ discover: false })
+  await call()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await flush()
+  probes[0]!.stop = stop
+  if (reason === "cleanup") await server.cleanup()
+  else {
+    server.raw.integration.connection.active.mockResolvedValue(undefined)
+    server.credentialChanged()
+    await flush()
+  }
+  expect(stop).toHaveBeenCalledTimes(2)
+  expect(await status()).toBeNull()
+  expect(console.error).not.toHaveBeenCalled()
 })

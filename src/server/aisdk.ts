@@ -11,7 +11,9 @@
 // owned instance is `shutdown()` exactly once from the aggregated cleanup.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Model, Plugin } from "@opencode/plugin"
-import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } from "kiro-acp-ai-provider"
+import type {
+  ACPClientOptions, KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings,
+} from "kiro-acp-ai-provider"
 // NAMED import on purpose: esbuild converts top-level JSON properties into
 // named exports and tree-shakes the rest, so dist/server.js inlines only the
 // version string (a default import would inline the whole package.json,
@@ -19,7 +21,7 @@ import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } 
 import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
-import { observeEngineModel, type EngineReporter } from "./engine.js"
+import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -255,10 +257,12 @@ export async function registerAisdkHook(
             ...(contextWindow === undefined ? {} : { contextWindow }),
           }
         const provider = event.sdk as KiroACPProvider
-        event.language = observeEngineModel(provider.languageModel(id, overrides), provider, (status) => engine?.observe(provider, status), () => {
+        const observe = (status: EngineStatus | undefined) => engine?.observe(provider, status)
+        event.language = observeEngineModel(provider.languageModel(id, overrides), provider, observe, () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
-        }, () => engine?.succeeded(provider))
+        }, () => engine?.succeeded(provider,
+          { cwd: event.options.cwd, env: event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
         if (startup) event.language = startup.wrap(event.language, id)
       },
       { providerID: KIRO_PROVIDER_ID },

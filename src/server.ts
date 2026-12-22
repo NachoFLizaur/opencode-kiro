@@ -11,7 +11,7 @@ import { registerAisdkHook } from "./server/aisdk.js"
 import { registerAuth } from "./server/auth.js"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions, registerDiscovery } from "./server/discovery.js"
 import { registerInterruptCancellation } from "./server/interrupt.js"
-import { createEngineReporter } from "./server/engine.js"
+import { createEngineProbe, createEngineReporter } from "./server/engine.js"
 import { createStartupQueue } from "./server/startup.js"
 import { createStartupReporter } from "./server/startup-notice.js"
 import { createHostTurns, registerToolCancellation } from "./server/tool-cancellation.js"
@@ -94,7 +94,9 @@ const plugin: Plugin.Plugin = {
     // d.ts; the runtime typeof checks in resolveOptions are the real guard
     const options = resolveOptions((context.options ?? {}) as Record<string, unknown>)
     const state = createServerState()
-    const engine = createEngineReporter(context, options)
+    const engineProbe = createEngineProbe()
+    const statusProbe = options.discover ? undefined : engineProbe
+    const engine = createEngineReporter(context, { engine: options.engine, probe: statusProbe })
     const startupNotice = createStartupReporter(context)
     const turns = createHostTurns()
     const startup = createStartupQueue(startupNotice.report, turns)
@@ -110,7 +112,7 @@ const plugin: Plugin.Plugin = {
       state.disposers.push(
         await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated()),
       )
-      state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report, startup.update))
+      state.disposers.push(await registerDiscovery(context, state.discovery, options, engine.report, startup.update, engineProbe))
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
       state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
       state.disposers.push(await registerToolCancellation(context, state.aisdk, turns))
