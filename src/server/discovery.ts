@@ -18,7 +18,7 @@ import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage, MISSING_CLI } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
-import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupSource, type StartupState } from "./startup.js"
+import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupSource, type StartupUpdate } from "./startup.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -70,7 +70,7 @@ export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
   reportEngine?: (status: EngineStatus) => void
-  startup?: (state: StartupState) => void
+  startup?: (update: StartupUpdate) => void
   connectionKey?: string
   engineProbe?: EngineProbe
   snapshot: readonly ModelWithEfforts[] | undefined
@@ -240,8 +240,8 @@ async function verifyAccount(context: Plugin.Context, expected: string | undefin
 // 1. reads `connection.active("kiro")`; only the newest of overlapping reads decides
 // 2. not active -> cancel any pending retry, clear the snapshot, bump the generation, fail
 //    waiting requests with the login cause, reload
-// 3. another account -> the same without failing anyone: the queue refuses the messages bound to
-//    the old account, then go on for the new one
+// 3. name the account to the queue, which binds or refuses its waiting requests; another account
+//    first drops the running attempt and the old models
 // 4. coalesces onto an existing in-flight discovery
 // 5. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
 //    DISCOVERY_TIMEOUT_MS; stale completions (`gen !== state.generation`) are discarded silently
@@ -259,9 +259,7 @@ export function createDiscover(
   state: DiscoveryState,
 ): (reason: string, attempt?: number) => Promise<void> {
   const engineProbe = (state.engineProbe ??= createEngineProbe())
-  const ready = () => state.startup?.({ kind: "ready", account: state.connectionKey, models: state.snapshot })
-  const pending = (nonFinalFailure = false) =>
-    state.startup?.({ kind: "pending", account: state.connectionKey, nonFinalFailure })
+  const ready = () => state.startup?.({ kind: "ready", models: state.snapshot })
   // Drops the running attempt first, so no later request joins it.
   const fail = (error: unknown, missingCli = false) => {
     state.inflight = undefined
@@ -352,7 +350,7 @@ export function createDiscover(
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
       if (terminal) fail(error, missingCli)
       else if (state.snapshot !== undefined || delay === undefined) ready()
-      else pending(!(error instanceof DiscoveryDeadlineError))
+      else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
       const restart = terminal ? "message or credential change" : "credential change"
       const next = delay === undefined ? `giving up until the next ${restart}` : `retrying in ${delay / 1000}s`
       console.error(
@@ -366,7 +364,7 @@ export function createDiscover(
   // discovery other callers coalesce onto
   function start(attempt: number): Promise<void> {
     const gen = ++state.generation
-    if (state.snapshot === undefined) pending()
+    if (state.snapshot === undefined) state.startup?.({ kind: "pending" })
     const run = runDiscovery(gen, attempt).finally(() => {
       if (state.inflight === run) state.inflight = undefined
     })
@@ -378,7 +376,7 @@ export function createDiscover(
     cancelRetry(state)
     state.retryTimer = setTimeout(() => {
       state.retryTimer = undefined
-      void discover("retry", attempt)
+      void discover("retry", attempt).catch(() => {})
     }, delay)
   }
 
@@ -398,9 +396,10 @@ export function createDiscover(
       active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     } catch (error) {
       if (read !== reads) return newest
-      // a running or scheduled attempt still settles the waiting requests
-      if (state.inflight !== undefined || state.retryTimer !== undefined) return
-      return fail(checkFailed(error))
+      const unreadable = checkFailed(error)
+      // a running or scheduled attempt still settles the requests bound to its account
+      if (state.inflight === undefined && state.retryTimer === undefined) fail(unreadable)
+      throw unreadable
     }
     if (read !== reads) return newest
     if (gen !== state.generation) return // disposed during the read
@@ -427,6 +426,7 @@ export function createDiscover(
       void reload()
     }
     state.connectionKey = key
+    state.startup?.({ kind: "account", key })
 
     if (state.inflight !== undefined) return state.inflight
 
@@ -481,7 +481,7 @@ export async function registerDiscovery(
   resources: DiscoveryResources,
   options: KiroPluginOptions,
   reportEngine?: (status: EngineStatus) => void,
-  startup?: (state: StartupState) => void,
+  startup?: (update: StartupUpdate) => void,
   engineProbe?: EngineProbe,
 ): Promise<() => Promise<void>> {
   // per-location cwd from a public location-bearing response — never

@@ -317,15 +317,70 @@ test("messages bound to two accounts are released together only for the confirme
   }))
   const model = { doGenerate: async ({ prompt }: { prompt: string }) => { sent.push(prompt); return prompt } }
   const queued = (prompt: string, own = false) => queue.wrap(model, "model-a", own).doGenerate({ prompt }).catch((error: Error) => error.message)
-  queue.update({ kind: "pending", account: "a" })
+  queue.update({ kind: "account", key: "a" })
   const first = queued("bound to a", true)
   queue.update({ kind: "failed", error: new Error(MISSING_CLI), missingCli: true })
   const second = queued("bound to b")
-  queue.update({ kind: "ready", models: [{ modelId: "model-a" }], account: "b" })
+  queue.update({ kind: "account", key: "b" })
+  queue.update({ kind: "ready", models: [{ modelId: "model-a" }] })
   await flush()
   expect(checks.map(({ key }) => key)).toEqual(["a", "b"])
   for (const { pass } of checks) pass()
   expect(await Promise.all([first, second])).toEqual([CHANGED, "bound to b"])
   expect(sent).toEqual(["bound to b"])
   queue.dispose()
+})
+
+/** Account "old" has a list, and its last refresh ended in a final failure. */
+async function failedRefresh() {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  probes[0].resolve(inventory)
+  await flush()
+  server.credentialChanged()
+  await flush()
+  probes[1].reject(LOGGED_OUT)
+  await flush()
+  return server
+}
+
+test("a message that recovers with a kept model list is bound to the account confirmed first", async () => {
+  const server = await failedRefresh()
+  const old = send(server, "old account")
+  await flush()
+  expect(probes).toHaveLength(3)
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  server.credentialChanged()
+  await flush()
+  expect(probes).toHaveLength(4)
+  probes[3].resolve(inventory)
+  expect(String(await old)).toContain(CHANGED)
+  expect(calls).toEqual([])
+})
+
+test("an older attempt's list does not release a message whose account is not confirmed yet", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  const early = send(server, "early")
+  await flush()
+  probes[0].reject(new Error("temporary discovery failure"))
+  await flush()
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(probes).toHaveLength(2)
+  const { active } = server.raw.integration.connection
+  active.mockRejectedValueOnce(new Error("database is locked"))
+  await vi.advanceTimersByTimeAsync(55_000)
+  expect(String(await early)).toContain("database is locked")
+
+  let confirm!: (value: unknown) => void
+  active.mockReturnValueOnce(new Promise((resolve) => { confirm = resolve }))
+  const next = send(server, "next")
+  await flush()
+  probes[1].resolve(inventory)
+  await flush()
+  expect(calls).toEqual([])
+  active.mockResolvedValue(account("new"))
+  confirm(account("new"))
+  await flush()
+  expect(probes).toHaveLength(3)
+  probes[2].resolve(inventory)
+  expect(await next).toBe("answered")
 })

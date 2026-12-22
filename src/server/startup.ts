@@ -2,9 +2,11 @@ import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 
 export type StartupState =
-  { kind: "pending"; account?: string; nonFinalFailure?: boolean } |
-  { kind: "ready"; account?: string; models?: readonly { modelId: string }[] } |
+  { kind: "pending"; nonFinalFailure?: boolean } |
+  { kind: "ready"; models?: readonly { modelId: string }[] } |
   { kind: "failed"; error: unknown; missingCli?: boolean }
+/** Discovery also names the account each of its connection reads found; hosts without ids have no key. */
+export type StartupUpdate = StartupState | { kind: "account"; key: string | undefined }
 
 /** Refusal texts shared with the retry guard, which must recognize every one of them. */
 export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; this message was not sent."
@@ -21,14 +23,13 @@ export const modelUnavailable = (id: string) => new Error(`Kiro model "${id}" ${
 type Language = ReturnType<KiroACPProvider["languageModel"]>
 /** What the queue asks of discovery. */
 export interface StartupSource {
-  /** Starts one discovery for a request that arrived after a final failure. */
+  /** Starts one discovery for a request that arrived after a final failure; rejects if its account is unreadable. */
   recover(): Promise<void>
   /** Rejects when this account is no longer the active one. */
   verifyAccount(key: string | undefined): Promise<void>
 }
-/** Shared by the requests queued for one account; without a key until discovery confirms it. */
-type Account = { key?: string }
-type Waiter = { account: Account; resume(): Promise<void>; reject(error: unknown): void }
+type Account = { key: string | undefined }
+type Waiter = { account: Account | undefined; resume(): Promise<void>; reject(error: unknown): void }
 
 /** Holds requests until discovery answers. A final failure refuses all of them, and the next request
  * starts discovery again. At the deadline a request is sent only if discovery had failed temporarily. */
@@ -38,7 +39,8 @@ export function createStartupQueue(
   source: () => StartupSource | undefined = () => undefined,
 ) {
   let state: StartupState = { kind: "pending" }
-  let account: Account = {}
+  let account: Account | undefined
+  let recovering = false
   let nonFinalAnswer = false
   let disposed = false
   let visible = false
@@ -101,7 +103,7 @@ export function createStartupQueue(
       }
       const abort = () => fail(signal?.reason ?? cancelled())
       const waiter: Waiter = {
-        account,
+        account: recovering ? undefined : account,
         reject: fail,
         async resume() {
           if (settled) return
@@ -109,17 +111,19 @@ export function createStartupQueue(
           try {
             if (!admits(id, ownEnv, expired) || checking) return
             if (waited) {
+              const own = waiter.account
+              if (!own && expired) throw timeout()
+              if (!own) return
               checking = true
               if (expired) {
                 clearTimeout(timer)
                 timer = setTimeout(() => fail(timeout()), CHECK_MS)
               }
-              const own = waiter.account.key
-              const refusal = await verify(own)
+              const refusal = await verify(own.key)
               checking = false
               if (settled) return
               // The current account is outdated for everyone; an older one only for its own requests.
-              if (refusal && own === account.key) return update({ kind: "failed", error: refusal.error })
+              if (refusal && !recovering && own.key === account?.key) return update({ kind: "failed", error: refusal.error })
               if (refusal) return fail(refusal.error)
               if (!admits(id, ownEnv, expired)) return
             }
@@ -134,8 +138,9 @@ export function createStartupQueue(
       if (current && !disposed && state.kind === "failed" && !(state.missingCli && ownEnv)) {
         // Claimed before the first await, so requests arriving meanwhile join instead of starting another.
         state = { kind: "pending" }
-        waiter.account = account = {}
-        void current.recover().catch(() => {})
+        waiter.account = undefined
+        recovering = true
+        void current.recover().catch((error) => { if (recovering) update({ kind: "failed", error }) })
       }
       waiters.add(waiter)
       signal?.addEventListener("abort", abort, { once: true })
@@ -162,20 +167,25 @@ export function createStartupQueue(
     })
   }
 
+  // The only place that binds waiting requests: once, to the first account confirmed after they joined.
   function confirm(key: string | undefined) {
-    if (account.key !== undefined && account.key !== key) {
-      account = {}
+    if (account?.key !== undefined && account.key !== key) {
+      state = { kind: "pending" }
       nonFinalAnswer = false
     }
-    account.key = key
+    account = { key }
+    recovering = false
     for (const waiter of [...waiters]) {
+      waiter.account ??= account
       if (waiter.account.key !== undefined && waiter.account.key !== key) waiter.reject(new Error(ACCOUNT_CHANGED))
+      else void waiter.resume()
     }
   }
 
-  function update(next: StartupState) {
+  function update(next: StartupUpdate) {
     if (disposed) return
-    if (next.kind !== "failed") confirm(next.account)
+    if (next.kind === "account") return confirm(next.key)
+    if (next.kind === "failed") recovering = false
     if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
     if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
     state = next
