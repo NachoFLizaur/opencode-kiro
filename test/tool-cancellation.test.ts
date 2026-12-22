@@ -142,9 +142,10 @@ async function cancellingServer(calls: string[]) {
     doStream(options: object): Promise<{ stream: ReadableStream }>
     doGenerate(options: object): Promise<unknown>
   }
-  const generate = (sessionID: string) => language.doGenerate({ headers: { "x-opencode-session-id": sessionID } })
-  async function send(sessionID: string) {
-    const reader = (await language.doStream({ headers: { "x-opencode-session-id": sessionID } })).stream.getReader()
+  const request = (sessionID: string, tools: unknown[]) => ({ tools, headers: { "x-opencode-session-id": sessionID } })
+  const generate = (sessionID: string, tools: unknown[] = [{}]) => language.doGenerate(request(sessionID, tools))
+  async function send(sessionID: string, tools: unknown[] = [{}]) {
+    const reader = (await language.doStream(request(sessionID, tools))).stream.getReader()
     void reader.read().catch(() => {})
     await flush()
     return reader
@@ -237,6 +238,18 @@ test.each(["send", "generate"] as const)("a late interrupt spares the request an
   h.report(["new"])
   await flush()
   expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
+})
+
+test.each(["send", "generate"] as const)("a request without tools does not keep an interrupted turn open (%s)", async (request) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
+  const h = await cancellingServer([])
+  await h.send("parent")
+  const late = stopped("parent")
+  vi.setSystemTime(2_000)
+  await h[request]("parent", [])
+  h.server.push(late)
+  await flush()
+  expect(h.cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "parent" })
 })
 
 test("newer work in another session does not spare the interrupted one", async () => {

@@ -222,7 +222,7 @@ export function createStartupQueue(
             const abortSignal = AbortSignal.any([abort.signal, ...(options.abortSignal ? [options.abortSignal] : [])])
             active.add(abort)
             return run(id, ownEnv, abortSignal, () => {
-              turns.requestSent(options.headers)
+              turns.requestSent(options)
               return Reflect.apply(method, target, [{ ...options, abortSignal }])
             }).finally(() => active.delete(abort))
           }
@@ -254,7 +254,7 @@ export function createStartupQueue(
                     acquiring = run<
                       Awaited<ReturnType<Language["doStream"]>>
                     >(id, ownEnv, abort.signal, () => {
-                      turns.requestSent(options.headers)
+                      turns.requestSent(options)
                       return Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])
                     })
                       .then(async (result) => {

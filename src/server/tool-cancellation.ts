@@ -23,7 +23,9 @@ export function createHostTurns() {
       running.delete(callId)
       refused.delete(callId)
     },
-    requestSent(headers: Record<string, string | undefined> | undefined) {
+    /** Titles and other requests without tools run on a Kiro client that a turn's cancellation never touches. */
+    requestSent({ headers, tools }: { headers?: Record<string, string | undefined>; tools?: readonly unknown[] }) {
+      if (!tools?.length) return
       const sessionID = headers?.["x-opencode-session-id"]
       if (sessionID) requests.set(sessionID, Date.now())
     },
