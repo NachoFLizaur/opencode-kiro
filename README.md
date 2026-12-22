@@ -104,9 +104,9 @@ directory; omit the `options` object entirely to get the defaults.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
-| `mcpTimeout` | number | `45` | MCP tool-call timeout, in **minutes** |
+| `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
 | `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. Discovery triggered by login/credential events still runs. |
-| `engine` | `"v2"` or `"v3"` | SDK default | Omit to use the SDK default (v3 with automatic v2 fallback in the required SDK release). Explicit choices are forwarded even without discovery; invalid values produce one diagnostic and are ignored as unset. See [Engines](#engines) for the release prerequisite. |
+| `engine` | `"v2"` or `"v3"` | SDK default | Only in releases after 0.5.2. Omit to use the SDK default (v3 with automatic v2 fallback in SDK 4.0.0). Explicit choices are forwarded even without discovery; invalid values produce one diagnostic and are ignored as unset. See [Engines](#engines). |
 | `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
@@ -139,22 +139,21 @@ one is kept, and an object with nothing valid left counts as omitted (defaults a
 > installs also receive options. Bundled or built-in plugin loads receive `{}`, so
 > **the defaults always apply there** regardless of what you write in `options`.
 
+`engine` and `agent` are read only from these plugin options. Values for them in the
+Kiro provider or model settings are ignored, with one log line.
+
 There is **no `cwd` option**. The working directory handed to kiro-cli is derived
 automatically from the OpenCode location the plugin is set up for, once per location;
 a user-supplied path could only be less accurate.
 
 ### Engines
 
-**SDK release prerequisite:** engine selection, automatic fallback, engine display,
-and Kiro-originated tool cancellation require a released `kiro-acp-ai-provider`
-with the v3 default, `getClient().getEngineStatus()` and `onToolCallCancelled()`.
-The committed SDK pin is still `3.3.2`; this change does not update the version or
-lockfile. That published SDK ignores `engine` and has neither new API, so it keeps
-its own default (v2), shows no resolved-engine notice, and cannot forward
-Kiro-originated tool cancellation. A follow-up SDK dependency update is required
-before these features can ship in a normal plugin install.
+The `engine` option exists only in releases after 0.5.2.
 
-With that SDK release:
+**Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
+SDK 4.0.0 provides engine selection, automatic fallback, engine display and
+Kiro-originated tool cancellation, with the v3 default,
+`getClient().getEngineStatus()` and `onToolCallCancelled()`.
 
 v2 is Kiro's previous engine, which no longer receives new features. The SDK keeps
 it as a fallback for kiro-cli installations that cannot run v3.
@@ -183,27 +182,20 @@ settings before discovery, so an already listed catalog model does not wait for
 the engine probe or model-listing result to become routable. Discovery enriches
 that catalog separately. Older SDKs retain their existing discovery behavior.
 
-The plugin does not pass `trustAllTools` on either engine. With the required SDK,
+The plugin does not pass `trustAllTools` on either engine. With SDK 4.0.0,
 the configured agent uses the SDK's own-bridge one-time approval policy, including
 when the default falls back to v2. The flag is unnecessary with an agent on v2 and
-has no effect on v3, so omitting it avoids the v3 ignored-option warning. This
-permission behavior requires the newer SDK described above; the published 3.3.2
-release has a different legacy approval policy.
+has no effect on v3, so omitting it avoids the v3 ignored-option warning.
 
-To force v2, for example:
+To force v2, replace `<version>` with a release newer than 0.5.2:
 
 ```json
 {
   "plugins": [
-    { "package": "opencode-kiro@0.5.2", "options": { "engine": "v2" } }
+    { "package": "opencode-kiro@<version>", "options": { "engine": "v2" } }
   ]
 }
 ```
-
-The engine option, status API and cancellation hook are feature-compatible with
-older SDKs: missing APIs do not prevent plugin setup, but they cannot provide
-the new behavior. OpenCode 2.5.1's plugin API provides the toast and session
-interrupt surfaces used here; this API inspection is not a live host verification.
 
 ### Slow responses
 
@@ -257,7 +249,7 @@ an interrupted turn may keep running in Kiro.
 When you interrupt a session, the plugin stops the open Kiro turn of that session,
 including a subagent session. Other sessions keep running.
 
-In the other direction, `onToolCallCancelled(callId)` from a compatible SDK
+In the other direction, `onToolCallCancelled(callId)` from the SDK
 interrupts the OpenCode session running that exact tool call. OpenCode exposes a
 session interrupt, not a per-call stop, so other work in the same run can also be
 stopped. A cancellation received before tool dispatch refuses that call while its

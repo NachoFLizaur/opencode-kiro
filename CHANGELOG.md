@@ -29,7 +29,17 @@ until the next release.
 ### Added
 
 - **Interrupting stops Kiro.** Interrupting a session in OpenCode 2.0.21 or later also
-  stops its Kiro turn.
+  stops its Kiro turn. When Kiro cancels a tool call or `mcpTimeout` expires, the
+  OpenCode run is interrupted.
+- **`engine` option.** Choose Kiro's `"v2"` or `"v3"` engine. Without it, v3 is used,
+  with automatic fallback to v2. The active engine is shown in the server log and in a
+  TUI toast.
+
+### Changed
+
+- `engine` and `agent` are read only from the plugin options. Values in the Kiro provider
+  or model settings are ignored, with one log line.
+- The plugin no longer passes `trustAllTools`.
 
 ## [0.5.2] - 2026-10-16
 
