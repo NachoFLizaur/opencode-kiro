@@ -24,7 +24,7 @@ export interface ServerState {
   discovery: DiscoveryResources
   logout: LogoutState
   aisdk: AisdkResources
-  /** registration disposers pushed in setup order; cleanup runs them reversed */
+  /** registration disposers pushed in setup order; cleanup starts them reversed */
   disposers: Array<() => void | Promise<void>>
   disposed: boolean
   /** the single cleanup promise; later cleanup calls return this same promise */
@@ -57,15 +57,12 @@ export function createServerState(): ServerState {
 // Sub-AggregateErrors are flattened so the combined report lists every
 // underlying failure once.
 async function disposeAll(disposers: ReadonlyArray<() => void | Promise<void>>): Promise<void> {
-  const errors: unknown[] = []
-  for (const dispose of [...disposers].reverse()) {
-    try {
-      await dispose()
-    } catch (error) {
-      if (error instanceof AggregateError) errors.push(...error.errors)
-      else errors.push(error)
-    }
-  }
+  // Started together, in reverse order: ending kiro-cli takes seconds, and the host may be killed before that.
+  const results = await Promise.allSettled([...disposers].reverse().map(async (dispose) => dispose()))
+  const errors = results.flatMap((result) => {
+    if (result.status === "fulfilled") return []
+    return result.reason instanceof AggregateError ? result.reason.errors : [result.reason]
+  })
   if (errors.length > 0) throw new AggregateError(errors, "kiro server cleanup failures")
 }
 

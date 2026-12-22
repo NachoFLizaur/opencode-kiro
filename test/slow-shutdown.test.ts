@@ -2,11 +2,20 @@ import type { Plugin } from "@opencode/plugin"
 import { createKiroAcp, type KiroACPProvider } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
 import { createAisdkResources, registerAisdkHook } from "../src/server/aisdk"
-import { flush } from "./helpers/server-harness"
+import { flush, setupServer } from "./helpers/server-harness"
 
 const shutdowns: Array<{ resolve(): void; reject(error: unknown): void }> = []
 
-vi.mock("kiro-acp-ai-provider", () => ({ createKiroAcp: vi.fn() }))
+const probe = vi.hoisted(() => ({ start: () => new Promise<void>(() => {}), stop: vi.fn(async () => {}) }))
+
+vi.mock("kiro-acp-ai-provider", () => ({
+  ACPClient: class {
+    start = probe.start
+    stop = probe.stop
+    getEngineStatus() { return { engine: "v3", selection: "default", ready: false } }
+  },
+  createKiroAcp: vi.fn(), listModels: vi.fn(),
+}))
 
 beforeEach(() => {
   shutdowns.length = 0
@@ -40,4 +49,15 @@ test("all providers shut down together, once each, and every failure is reported
   expect(errors).toEqual([first, third])
   await cleanup()
   expect(shutdowns).toHaveLength(3)
+})
+
+test("a slow provider shutdown does not keep a starting engine probe alive", async () => {
+  const server = await setupServer()
+  await server.sdk({ cwd: "/project" })
+  const cleanup = server.cleanup()
+  await flush()
+  expect(shutdowns).toHaveLength(1)
+  expect(probe.stop).toHaveBeenCalledOnce()
+  shutdowns[0]!.resolve()
+  await cleanup
 })
