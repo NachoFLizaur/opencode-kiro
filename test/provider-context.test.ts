@@ -67,3 +67,23 @@ test("a positive model limit is forwarded even without an effort", async () => {
   await server.language(sdk, 128_000)
   expect(sdk.languageModel).toHaveBeenCalledExactlyOnceWith("model-a", { contextWindow: 128_000 })
 })
+
+test.each([undefined, "v3"])("provider and model settings cannot change the agent or engine %s", async (engine) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  const server = await setupServer({ discover: false, agent: "custom", ...(engine ? { engine } : {}) })
+  const first = await server.sdk({ cwd: "/project", agent: "custom", ...(engine ? { engine } : {}) })
+  expect(log).not.toHaveBeenCalled()
+  expect(await server.sdk({ cwd: "/project", engine: "v2", agent: "" })).toBe(first)
+  expect(await server.sdk({ cwd: "/project", agent: "other" })).toBe(first)
+  expect(createKiroAcp).toHaveBeenCalledOnce()
+  const settings = vi.mocked(createKiroAcp).mock.calls[0]![0]!
+  expect(settings.agent).toBe("custom")
+  expect(settings.engine).toBe(engine)
+  expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ignoring engine/agent"))
+})
+
+test("configured environment still reaches the provider", async () => {
+  const server = await setupServer({ discover: false })
+  await server.sdk({ cwd: "/project", env: { KIRO_PROFILE: "work" } })
+  expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ env: { KIRO_PROFILE: "work" } }))
+})

@@ -41,8 +41,9 @@ describe("engine provider settings", () => {
     },
   )
 
-  test("separates provider caches by engine while sharing effort variants", async () => {
-    const server = await setupServer()
+  test("shares one provider across effort variants and foreign engine settings", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const server = await setupServer({ engine: "v3" })
     const providers = []
     for (const [index, engine] of [undefined, "v2", "v3", "v3"].entries()) {
       providers.push(await server.sdk({
@@ -51,9 +52,8 @@ describe("engine provider settings", () => {
         effort: index === 3 ? "high" : "low",
       }))
     }
-    expect(factory).toHaveBeenCalledTimes(3)
-    expect(new Set(providers.slice(0, 3)).size).toBe(3)
-    expect(providers[2]).toBe(providers[3])
+    expect(factory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ engine: "v3" }))
+    expect(new Set(providers).size).toBe(1)
   })
 
   test.each(["disabled", "pending", "rejected", "empty"])(

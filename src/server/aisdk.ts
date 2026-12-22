@@ -108,9 +108,9 @@ const SETTINGS_ALLOWLIST = [
 
 // pick the allowlisted keys present on the event options (skip undefined).
 // The returned object is used for both the cache key and the `createKiroAcp`
-// argument, so key and factory input can never diverge. Values are trusted:
-// they originate from this plugin's own provider transform (discovery.ts
-// provider settings).
+// argument, so key and factory input can never diverge. User and project
+// configuration can add to these values, so the hook takes `engine` and
+// `agent` from the plugin options instead.
 function sanitizeSettings(options: Record<string, unknown>): Record<string, unknown> {
   const settings: Record<string, unknown> = {}
   for (const key of SETTINGS_ALLOWLIST) {
@@ -165,9 +165,10 @@ export function stableSettingsKey(settings: Record<string, unknown>): string | u
 export async function registerAisdkHook(
   context: Plugin.Context,
   resources: AisdkResources,
-  options?: KiroPluginOptions,
+  options: KiroPluginOptions,
   reportEngine: (status: EngineStatus | undefined) => void = () => {},
 ): Promise<() => Promise<void>> {
+  let warned = false
   // providerID scoping per installed d.ts ModelHookOptions
   // (dist/promise/registration.d.ts): the hooks only fire for the kiro
   // provider. The isKiroPackage guard stays as defense in depth.
@@ -180,8 +181,13 @@ export async function registerAisdkHook(
       // event.options and injects `fetch`; only the allowlisted subset plus
       // the constant clientInfo may configure a provider, and the key derives
       // from that same merged object.
-      const settings = { ...sanitizeSettings(event.options), clientInfo: CLIENT_INFO,
-        ...(options?.engine === undefined ? {} : { engine: options.engine }) }
+      const { engine, agent, ...sanitized } = sanitizeSettings(event.options)
+      if (!warned && ((engine ?? options.engine) !== options.engine || (agent ?? options.agent) !== options.agent)) {
+        warned = true
+        console.error("[opencode-kiro] ignoring engine/agent from provider or model settings; set them in the plugin options")
+      }
+      const settings = { ...sanitized, agent: options.agent, clientInfo: CLIENT_INFO,
+        ...(options.engine === undefined ? {} : { engine: options.engine }) }
       const key = stableSettingsKey(settings)
       let sdk = key === undefined ? undefined : resources.cache.get(key)
       if (sdk === undefined) {
