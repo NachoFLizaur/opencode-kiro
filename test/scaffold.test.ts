@@ -182,7 +182,7 @@ describe("dependency pins and installed plugin API", () => {
       [pkg.devDependencies, "@opencode/plugin", "2.0.20"],
       [pkg.dependencies, "@opentui/solid", "0.5.12"],
       [pkg.dependencies, "solid-js", "1.9.12"],
-      [pkg.dependencies, "kiro-acp-ai-provider", "3.3.2"],
+      [pkg.dependencies, "kiro-acp-ai-provider", "4.0.0"],
     ]
 
     for (const [block, name, version] of expected) {
@@ -368,10 +368,10 @@ describe("packaging and docs invariants", () => {
     // deliberately carries only the plugin-API pin + package version + tested SHA
     // (it defers the full table to docs/COMPATIBILITY.md), so it is checked against
     // exactly those strings — enough to fail the suite on a stale README pin.
-    // The changelog is checked on the CURRENT version's section only: older
-    // sections legitimately carry the pins they shipped with.
+    // An unreleased pin table takes precedence; published sections retain their original pins.
     const changelog = await readFile(join(ROOT, CHANGELOG_DOC), "utf8")
     const currentSection = changelogSection(changelog, PKG_VERSION)
+    const pinSection = changelogSection(changelog, "Unreleased") || currentSection
     expect(currentSection, `${CHANGELOG_DOC} has a "## [${PKG_VERSION}]" section`).not.toBe("")
 
     const docs: Array<{ label: string; content: string; fullPinTable: boolean }> = [
@@ -381,8 +381,8 @@ describe("packaging and docs invariants", () => {
         fullPinTable: true,
       },
       {
-        label: `${CHANGELOG_DOC} [${PKG_VERSION}]`,
-        content: currentSection,
+        label: `${CHANGELOG_DOC} current pins`,
+        content: pinSection,
         fullPinTable: true,
       },
       { label: "README.md", content: await readFile(join(ROOT, "README.md"), "utf8"), fullPinTable: false },

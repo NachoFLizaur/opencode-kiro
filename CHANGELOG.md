@@ -11,6 +11,21 @@ host per release; later releases are not guaranteed to work. It is published to 
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
+## [Unreleased]
+
+Moves `kiro-acp-ai-provider` to `4.0.0`, which runs Kiro's v3 engine by default. See
+[docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md). The package version stays `0.5.2`
+until the next release.
+
+### Compatibility
+
+| Package | Pinned version | Where |
+|---|---|---|
+| `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
+| `@opentui/solid` | `0.5.12` | dependencies (exact; bundler-external, never bundled) |
+| `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
+| `kiro-acp-ai-provider` | `4.0.0` | dependencies (exact; moved from `3.3.2`) |
+
 ## [0.5.2] - 2026-10-16
 
 Patch release that moves `kiro-acp-ai-provider` to `3.3.2` and fixes empty console
