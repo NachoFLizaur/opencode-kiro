@@ -99,7 +99,7 @@ const plugin: Plugin.Plugin = {
     const engine = createEngineReporter(context, { engine: options.engine, probe: statusProbe })
     const startupNotice = createStartupReporter(context)
     const turns = createHostTurns()
-    const startup = createStartupQueue(startupNotice.report, turns)
+    const startup = createStartupQueue(startupNotice.report, turns, () => state.discovery.startupSource)
     const disposeState = buildCleanup(state)
     const cleanup = () => { startupNotice.dispose(); startup.dispose(); engine.dispose(); return disposeState() }
     const logoutDetector = createLogoutDetector(state.logout, {

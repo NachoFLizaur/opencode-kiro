@@ -17,6 +17,11 @@ const WAIT_MS = 60_000
 const timeout = () => new Error(`${STARTUP_TIMEOUT} Check Kiro sign-in and engine availability, then retry.`)
 const cancelled = () => new DOMException(STARTUP_CANCELLED, "AbortError")
 type Language = ReturnType<KiroACPProvider["languageModel"]>
+/** What the queue asks of discovery. */
+export interface StartupSource {
+  /** Starts one discovery for a request that arrived after a final failure. */
+  recover(): Promise<void>
+}
 type Waiter = { resume(): void; reject(error: unknown): void }
 
 /** At admission, only a transient reply permits SDK fallback at the deadline;
@@ -24,6 +29,7 @@ type Waiter = { resume(): void; reject(error: unknown): void }
 export function createStartupQueue(
   notice: (waiting: boolean) => void = () => {},
   turns: HostTurns = createHostTurns(),
+  source: () => StartupSource | undefined = () => undefined,
 ) {
   let state: StartupState = { kind: "pending" }
   let nonFinalAnswer = false
@@ -79,12 +85,18 @@ export function createStartupQueue(
         reject: fail,
         resume() {
           if (settled) return
-          if (signal?.aborted) return abort()
           try { if (!admits(id, ownEnv, performance.now() >= deadline)) return } catch (error) { return fail(error) }
           settled = true
           cleanup()
           try { Promise.resolve(action()).then(resolve, reject) } catch (error) { reject(error) }
         },
+      }
+      if (signal?.aborted) return abort()
+      const current = source()
+      if (current && !disposed && state.kind === "failed" && !(state.missingCli && ownEnv)) {
+        // Claimed before the first await, so requests arriving meanwhile join instead of starting another.
+        state = { kind: "pending" }
+        void current.recover().catch(() => {})
       }
       waiters.add(waiter)
       signal?.addEventListener("abort", abort, { once: true })

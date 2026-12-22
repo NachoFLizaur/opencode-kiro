@@ -174,7 +174,11 @@ test.each(["Not logged in", "No supported Kiro engine: unavailable"])("a final r
   const error = new Error(message)
   probes[1].reject(error)
   await flush()
-  expect(await send(server, "refused")).toEqual({ error })
+  const refused = track(server, "refused")
+  await flush()
+  expect(refused.result).toBeUndefined()
+  probes[2].reject(error)
+  expect(await refused.promise).toEqual({ error })
   expect(calls).toEqual([])
 })
 

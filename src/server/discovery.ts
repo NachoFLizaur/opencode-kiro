@@ -18,7 +18,7 @@ import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isMissingCli, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
-import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupState } from "./startup.js"
+import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupSource, type StartupState } from "./startup.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -127,6 +127,7 @@ export interface DiscoveryResources {
   state: DiscoveryState | undefined
   disposeTransform: (() => Promise<void>) | undefined
   stopEvents: (() => Promise<void>) | undefined
+  startupSource?: StartupSource
 }
 
 export function createDiscoveryResources(): DiscoveryResources {
@@ -224,7 +225,8 @@ function applyProviderSettings(
 //
 // A failed or timed-out probe schedules the next attempt after RETRY_BACKOFF_MS[attempt]; the
 // attempt goes through the same steps, so a logout or account change found then is handled alike.
-// Login, engine and missing-CLI failures end the chain at once. A new discover() cancels the
+// Login, engine and missing-CLI failures end the chain at once; the next message starts a new
+// one with `discover("request")`, which waits for its own answer. A new discover() cancels the
 // pending retry before it starts its own probe, so one attempt chain exists per location. Every
 // current failure is reported on stderr with the `[opencode-kiro]` prefix.
 export function createDiscover(
@@ -335,7 +337,7 @@ export function createDiscover(
       else if (state.snapshot !== undefined || delay === undefined) ready()
       else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
       const next =
-        delay === undefined ? "giving up until the next credential change" : `retrying in ${delay / 1000}s`
+        delay === undefined ? `giving up until the next ${terminal ? "message or " : ""}credential change` : `retrying in ${delay / 1000}s`
       console.error(
         `${LOG_PREFIX} model discovery failed for ${state.cwd} (attempt ${attempt + 1}/${RETRY_BACKOFF_MS.length + 1}): ${describeError(error)}; ${next}`,
       )
@@ -345,9 +347,9 @@ export function createDiscover(
 
   // start one probe under a fresh generation and track it as the in-flight
   // discovery other callers coalesce onto
-  function start(attempt: number): Promise<void> {
+  function start(attempt: number, forRequest: boolean): Promise<void> {
     const gen = ++state.generation
-    if (state.snapshot === undefined) state.startup?.({ kind: "pending" })
+    if (forRequest || state.snapshot === undefined) state.startup?.({ kind: "pending" })
     else ready()
     const run = runDiscovery(gen, attempt).finally(() => {
       if (state.inflight === run) state.inflight = undefined
@@ -369,11 +371,11 @@ export function createDiscover(
   let reads = 0
   let newest: Promise<void> = Promise.resolve()
 
-  function discover(_reason: string, attempt = 0): Promise<void> {
-    return (newest = decide(++reads, attempt))
+  function discover(reason: string, attempt = 0): Promise<void> {
+    return (newest = decide(++reads, attempt, reason === "request"))
   }
 
-  async function decide(read: number, attempt: number): Promise<void> {
+  async function decide(read: number, attempt: number, forRequest: boolean): Promise<void> {
     const gen = state.generation
     let active: unknown
     try {
@@ -403,8 +405,10 @@ export function createDiscover(
       clearDiscoveryTimers(state)
       state.generation += 1
       state.snapshot = undefined
+      state.inflight = undefined
       attempt = 0
-      fail(new Error(ACCOUNT_CHANGED))
+      // Messages that started this discovery were never bound to the old account.
+      if (!forRequest) fail(new Error(ACCOUNT_CHANGED))
       // Withdraw the old account's models now; the new list may take a minute or never arrive.
       void reload()
     }
@@ -414,7 +418,7 @@ export function createDiscover(
 
     // a fresh chain supersedes any pending retry of the previous one
     cancelRetry(state)
-    return start(attempt)
+    return start(attempt, forRequest)
   }
 
   return discover
@@ -485,6 +489,7 @@ export async function registerDiscovery(
   resources.state = state
 
   const discover = createDiscover(context, state)
+  resources.startupSource = { recover: () => discover("request") }
 
   const registration = await context.provider.transform((editor) =>
     applyProviderSnapshot(editor, state),

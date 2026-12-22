@@ -1,5 +1,6 @@
 import { createKiroAcp, listModels, type KiroACPProvider, type ModelWithEfforts } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
+import { createRetryGuard, type RetryInput } from "../src/server/retry"
 import { flush, providerEditor, setupServer } from "./helpers/server-harness"
 
 vi.mock("kiro-acp-ai-provider", () => ({
@@ -74,4 +75,164 @@ test("a missing kiro-cli still sends messages whose provider has its own environ
   expect(await send(server, "later", { env: { PATH: "/opt/kiro/bin" } })).toBe("answered")
   expect(calls).toEqual(["own environment", "later"])
   expect(probes).toHaveLength(1)
+})
+
+const account = (id: string) => ({ type: "credential", id, label: id, method: "oauth" })
+const LOGGED_OUT = new Error("error: Not logged in")
+
+async function failedStart(connection: unknown = account("current")) {
+  const server = await setupServer({}, "/project", undefined, connection)
+  probes[0].reject(LOGGED_OUT)
+  await flush()
+  return server
+}
+
+test("after a login in a terminal the next message is answered once", async () => {
+  const server = await setupServer()
+  const early = send(server, "early")
+  await flush()
+  probes[0].reject(LOGGED_OUT)
+  expect(await early).toBe(LOGGED_OUT)
+  const next = send(server, "after login")
+  await flush()
+  expect(probes).toHaveLength(2)
+  expect(calls).toEqual([])
+  probes[1].resolve(inventory)
+  expect(await next).toBe("answered")
+  expect(calls).toEqual(["after login"])
+})
+
+test("a message sent in reaction to the failure starts its own discovery", async () => {
+  const server = await setupServer()
+  const language = await server.language(await server.sdk({ cwd: "/project" }), 1_000_000, {}, "claude-haiku-5.5") as {
+    doStream(options: { prompt: string }): Promise<{ stream: ReadableStream<string> }>
+  }
+  const early = (await language.doStream({ prompt: "early" })).stream.getReader()
+  const next = (await language.doStream({ prompt: "reaction" })).stream.getReader()
+  const reaction = early.read().catch(() => next.read())
+  await flush()
+  probes[0].reject(LOGGED_OUT)
+  await flush()
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
+  expect(await reaction).toEqual({ value: "answered", done: false })
+})
+
+test("a login after a logout during discovery does not wait for the abandoned attempt", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  server.raw.integration.connection.active.mockResolvedValue(undefined)
+  server.credentialChanged()
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValue(account("current"))
+  const next = send(server, "after login")
+  await flush()
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
+  expect(await next).toBe("answered")
+})
+
+test("recovery with an earlier model list still waits for the new answer", async () => {
+  const server = await setupServer()
+  probes[0].resolve(inventory)
+  await flush()
+  server.credentialChanged()
+  await flush()
+  probes[1].reject(LOGGED_OUT)
+  await flush()
+  const next = send(server, "next")
+  await flush()
+  expect(probes).toHaveLength(3)
+  expect(calls).toEqual([])
+  const cause = new Error("Not logged in")
+  probes[2].reject(cause)
+  expect(await next).toBe(cause)
+  expect(calls).toEqual([])
+})
+
+test("concurrent new messages share one discovery while the connection read is slow", async () => {
+  const server = await failedStart()
+  let answer!: (value: unknown) => void
+  server.raw.integration.connection.active.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+  const reads = server.raw.integration.connection.active.mock.calls.length
+  const first = send(server, "first")
+  await flush()
+  const second = send(server, "second")
+  await flush()
+  expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads + 1)
+  answer(account("current"))
+  await flush()
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
+  expect(await Promise.all([first, second])).toEqual(["answered", "answered"])
+  expect(calls).toEqual(["first", "second"])
+})
+
+test("a failed recovery fails its messages and does not restart on its own", async () => {
+  const server = await failedStart()
+  const first = send(server, "first")
+  await flush()
+  const second = send(server, "second")
+  await flush()
+  const cause = new Error("No supported Kiro engine: unavailable")
+  probes[1].reject(cause)
+  expect(await Promise.all([first, second])).toEqual([cause, cause])
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(probes).toHaveLength(2)
+  expect(calls).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test("messages that expired or were aborted during recovery are never sent by a late success", async () => {
+  const server = await failedStart()
+  const expired = send(server, "expired")
+  await flush()
+  const abort = new AbortController()
+  const aborted = send(server, "aborted", { signal: abort.signal })
+  await vi.advanceTimersByTimeAsync(1_000)
+  const reason = new Error("stopped by the user")
+  abort.abort(reason)
+  expect(await aborted).toBe(reason)
+  await vi.advanceTimersByTimeAsync(59_000)
+  expect(String(await expired)).toContain("Kiro did not become ready within 60 seconds")
+  probes[1].resolve(inventory)
+  await flush()
+  expect(calls).toEqual([])
+})
+
+test("an already aborted message starts no discovery", async () => {
+  const server = await failedStart()
+  expect(await send(server, "aborted", { signal: AbortSignal.abort(LOGGED_OUT) })).toBe(LOGGED_OUT)
+  await flush()
+  expect(probes).toHaveLength(1)
+})
+
+test("the message that finds an account switch survives it", async () => {
+  const server = await failedStart(account("old"))
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  const next = send(server, "on the new account")
+  await flush()
+  expect(probes).toHaveLength(2)
+  probes[1].resolve(inventory)
+  expect(await next).toBe("answered")
+  expect(calls).toEqual(["on the new account"])
+})
+
+test("a failed connection read during recovery is refused without a host retry", async () => {
+  const server = await failedStart()
+  server.raw.integration.connection.active.mockRejectedValueOnce(new Error("database is locked"))
+  const error = await send(server, "unreadable") as Error
+  expect(error.message).toBe("Kiro startup check failed; this message was not sent: database is locked")
+  const input: RetryInput = { error: { type: "unknown", message: error.message }, decision: { retry: true, delay: 100 } }
+  await createRetryGuard({ loadMatcher: async () => () => false }).decide(input)
+  expect(input.decision).toEqual({ retry: false })
+  expect(probes).toHaveLength(1)
+})
+
+test("a failed start stays idle until a message or credential change arrives", async () => {
+  const server = await failedStart()
+  const reads = server.raw.integration.connection.active.mock.calls.length
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(probes).toHaveLength(1)
+  expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads)
+  expect(vi.getTimerCount()).toBe(0)
 })

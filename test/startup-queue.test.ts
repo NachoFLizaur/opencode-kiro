@@ -372,12 +372,12 @@ test("a late-joining waiter retains its own deadline across a shared probe timeo
 })
 
 test.each(LOGGED_OUT_MESSAGES.flatMap((message) => ["engine", "discovery"].map((site) => ({ message, site }))))(
-  "a queued $site login failure is prompt, preserves its cause and never schedules another probe: $message", async ({ message, site }) => {
+  "a queued $site login failure is prompt, preserves its cause and is probed again only for the next message: $message", async ({ message, site }) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
     const cause = new Error(`Process exited (code=1, signal=null) while waiting for initialize\n\nkiro-cli stderr:\n${message}`)
     let rejectEngine!: (error: unknown) => void
     const start = vi.spyOn(ACPClient.prototype, "start")
-    if (site === "engine") start.mockReturnValue(new Promise((_resolve, reject) => { rejectEngine = reject }))
+    if (site === "engine") start.mockImplementation(() => new Promise((_resolve, reject) => { rejectEngine = reject }))
     const server = await setupServer()
     const { language } = await request(server)
     const reader = (await language.doStream({ prompt: "logged out" })).stream.getReader()
@@ -394,7 +394,13 @@ test.each(LOGGED_OUT_MESSAGES.flatMap((message) => ["engine", "discovery"].map((
     else expect(listModels).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
     const next = (await language.doStream({ prompt: "still logged out" })).stream.getReader()
-    await expect(next.read()).rejects.toBe(cause)
+    const again = new Error(message)
+    const refused = expect(next.read()).rejects.toBe(again)
+    await flush()
+    if (site === "engine") rejectEngine(again)
+    else rejectDiscovery(again)
+    await refused
+    expect(start).toHaveBeenCalledTimes(2)
     expect(calls).toEqual([])
   },
 )
