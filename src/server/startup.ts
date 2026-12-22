@@ -14,6 +14,7 @@ export const STARTUP_CHECK_FAILED = "Kiro startup check failed; this message was
 export const MODEL_UNAVAILABLE = "is not available for the connected account after discovery."
 
 const WAIT_MS = 60_000
+const CHECK_MS = 5_000
 const timeout = () => new Error(`${STARTUP_TIMEOUT} Check Kiro sign-in and engine availability, then retry.`)
 const cancelled = () => new DOMException(STARTUP_CANCELLED, "AbortError")
 type Language = ReturnType<KiroACPProvider["languageModel"]>
@@ -21,8 +22,10 @@ type Language = ReturnType<KiroACPProvider["languageModel"]>
 export interface StartupSource {
   /** Starts one discovery for a request that arrived after a final failure. */
   recover(): Promise<void>
+  /** Rejects when the account that waiting requests were queued for is no longer the active one. */
+  verifyAccount(): Promise<void>
 }
-type Waiter = { resume(): void; reject(error: unknown): void }
+type Waiter = { resume(): Promise<void>; reject(error: unknown): void }
 
 /** At admission, only a transient reply permits SDK fallback at the deadline;
  * silence times out, known membership applies, and terminal/cancelled/disposed states refuse. */
@@ -46,6 +49,13 @@ export function createStartupQueue(
     if (visible) { visible = false; notify(false) }
   }
 
+  // One check serves all requests released together, which keeps their order.
+  let verifying: Promise<void> | undefined
+  const verify = () => verifying ??= Promise.resolve(source()?.verifyAccount()).then(
+    () => { verifying = undefined },
+    (error) => { verifying = undefined; update({ kind: "failed", error }) },
+  )
+
   /** True when a request may be sent, false while it must wait; throws its refusal. */
   const admits = (id: string, ownEnv: boolean, expired: boolean): boolean => {
     if (disposed) throw cancelled()
@@ -67,6 +77,8 @@ export function createStartupQueue(
     const deadline = performance.now() + WAIT_MS
     return new Promise<T>((resolve, reject) => {
       let settled = false
+      let waited = waiters.size > 0
+      let checking = false
       let timer: ReturnType<typeof setTimeout> | undefined
       const cleanup = () => {
         clearTimeout(timer)
@@ -83,9 +95,22 @@ export function createStartupQueue(
       const abort = () => fail(signal?.reason ?? cancelled())
       const waiter: Waiter = {
         reject: fail,
-        resume() {
+        async resume() {
           if (settled) return
-          try { if (!admits(id, ownEnv, performance.now() >= deadline)) return } catch (error) { return fail(error) }
+          const expired = performance.now() >= deadline
+          try {
+            if (!admits(id, ownEnv, expired) || checking) return
+            if (waited) {
+              checking = true
+              if (expired) {
+                clearTimeout(timer)
+                timer = setTimeout(() => fail(timeout()), CHECK_MS)
+              }
+              await verify()
+              checking = false
+              if (settled || !admits(id, ownEnv, expired)) return
+            }
+          } catch (error) { return fail(error) }
           settled = true
           cleanup()
           try { Promise.resolve(action()).then(resolve, reject) } catch (error) { reject(error) }
@@ -100,12 +125,14 @@ export function createStartupQueue(
       }
       waiters.add(waiter)
       signal?.addEventListener("abort", abort, { once: true })
-      waiter.resume()
+      void waiter.resume()
+      waited = true
       if (!settled) {
         const expire = () => {
           const remaining = deadline - performance.now()
           if (remaining > 0) timer = setTimeout(expire, remaining)
-          else waiter.resume()
+          else if (checking) fail(timeout())
+          else void waiter.resume()
         }
         timer = setTimeout(expire, WAIT_MS)
         if (!shown && noticeTimer === undefined) {
@@ -122,15 +149,17 @@ export function createStartupQueue(
     })
   }
 
+  function update(next: StartupState) {
+    if (disposed) return
+    if (next.kind === "pending" && state.kind !== "pending") shown = false
+    if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
+    if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
+    state = next
+    for (const waiter of [...waiters]) void waiter.resume()
+  }
+
   return {
-    update(next: StartupState) {
-      if (disposed) return
-      if (next.kind === "pending" && state.kind !== "pending") shown = false
-      if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
-      if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
-      state = next
-      for (const waiter of [...waiters]) waiter.resume()
-    },
+    update,
     dispose() {
       disposed = true
       nonFinalAnswer = false

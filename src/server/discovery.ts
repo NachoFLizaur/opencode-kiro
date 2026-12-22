@@ -212,6 +212,34 @@ function applyProviderSettings(
   })
 }
 
+function connectionKey(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const connection = value as { type?: unknown; id?: unknown; name?: unknown }
+  if (connection.type === "credential" && typeof connection.id === "string") return `credential:${connection.id}`
+  if (connection.type === "env" && typeof connection.name === "string") return `env:${connection.name}`
+  return undefined
+}
+
+// hosts whose connections carry no identity have no key to compare
+function accountRefusal(active: unknown, expected: string | undefined): Error | undefined {
+  if (!active) return new Error(LOGGED_OUT)
+  return expected !== undefined && connectionKey(active) !== expected ? new Error(ACCOUNT_CHANGED) : undefined
+}
+
+const checkFailed = (error: unknown) =>
+  new Error(`${STARTUP_CHECK_FAILED} ${describeError(error)}`, { cause: error })
+
+async function verifyAccount(context: Plugin.Context, state: DiscoveryState): Promise<void> {
+  let expected: string | undefined
+  let active: unknown
+  do {
+    expected = state.connectionKey
+    try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) } catch (error) { throw checkFailed(error) }
+  } while (expected !== state.connectionKey) // discovery moved to another account meanwhile
+  const refusal = accountRefusal(active, expected)
+  if (refusal) throw refusal
+}
+
 // discovery operation factory. The returned `discover(reason)`:
 // 1. reads `connection.active("kiro")`; only the newest of overlapping reads decides
 // 2. not active -> cancel any pending retry, clear the snapshot, bump the generation, fail
@@ -234,13 +262,6 @@ export function createDiscover(
   state: DiscoveryState,
 ): (reason: string, attempt?: number) => Promise<void> {
   const engineProbe = (state.engineProbe ??= createEngineProbe())
-  const connectionKey = (value: unknown): string | undefined => {
-    if (typeof value !== "object" || value === null) return undefined
-    const connection = value as { type?: unknown; id?: unknown; name?: unknown }
-    if (connection.type === "credential" && typeof connection.id === "string") return `credential:${connection.id}`
-    if (connection.type === "env" && typeof connection.name === "string") return `env:${connection.name}`
-    return undefined
-  }
   const ready = () =>
     state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
   // Clears the running attempt first: a request that reacts to the failure must not join it.
@@ -264,9 +285,8 @@ export function createDiscover(
     const expected = state.connectionKey
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (gen !== state.generation) return
-    if (!active || (expected !== undefined && connectionKey(active) !== expected)) {
-      return fail(new Error(active ? ACCOUNT_CHANGED : LOGGED_OUT))
-    }
+    const refusal = accountRefusal(active, expected)
+    if (refusal) return fail(refusal)
     const uniqueIds = new Set(discovered.map((model) => model.modelId))
     if (uniqueIds.size !== discovered.length) {
       cancelRetry(state)
@@ -384,7 +404,7 @@ export function createDiscover(
       if (read !== reads) return newest
       // a running or scheduled attempt still settles the waiting requests
       if (state.inflight !== undefined || state.retryTimer !== undefined) return
-      return fail(new Error(`${STARTUP_CHECK_FAILED} ${describeError(error)}`, { cause: error }))
+      return fail(checkFailed(error))
     }
     if (read !== reads) return newest
     if (gen !== state.generation) return // disposed during the read
@@ -489,7 +509,7 @@ export async function registerDiscovery(
   resources.state = state
 
   const discover = createDiscover(context, state)
-  resources.startupSource = { recover: () => discover("request") }
+  resources.startupSource = { recover: () => discover("request"), verifyAccount: () => verifyAccount(context, state) }
 
   const registration = await context.provider.transform((editor) =>
     applyProviderSnapshot(editor, state),

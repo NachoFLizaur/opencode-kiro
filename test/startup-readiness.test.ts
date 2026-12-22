@@ -313,3 +313,118 @@ test("a connection read that outlives disposal starts no discovery", async () =>
   await flush()
   expect(probes).toHaveLength(1)
 })
+
+const errorText = (result: Outcome | undefined) => String((result as { error?: unknown } | undefined)?.error)
+const CHANGED = "Kiro account changed during startup; retry this message."
+
+test.each(["with", "without"])("an account switch during the reload does not release old messages (%s a credential event)", async (event) => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  const pending = track(server, "old account")
+  await flush()
+  server.reload.mockImplementationOnce(async () => {
+    server.raw.integration.connection.active.mockResolvedValue(account("new"))
+    if (event === "with") server.credentialChanged()
+    await flush()
+  })
+  probes[0].resolve(inventory)
+  await flush()
+  await flush()
+  expect(errorText(pending.result)).toContain(CHANGED)
+  expect(calls).toEqual([])
+  const next = track(server, "new account")
+  await flush()
+  probes[1].resolve(inventory)
+  expect(await next.promise).toEqual({ ok: "sent" })
+  expect(calls).toEqual(["new account"])
+})
+
+test("an account switch after a duplicate list refuses the waiting message", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  const pending = track(server, "old account")
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValueOnce(account("old")).mockResolvedValue(account("new"))
+  probes[0].resolve([...inventory, ...inventory])
+  await flush()
+  expect(errorText(pending.result)).toContain(CHANGED)
+  expect(calls).toEqual([])
+})
+
+test("an account switch during the last discovery attempt refuses the waiting message", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  for (const [index, pause] of [5_000, 20_000, 60_000].entries()) {
+    probes[index].reject(new Error(`transient ${index}`))
+    await flush()
+    await vi.advanceTimersByTimeAsync(pause)
+  }
+  const pending = track(server, "old account")
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  probes[3].reject(new Error("transient 3"))
+  await flush()
+  expect(errorText(pending.result)).toContain(CHANGED)
+  expect(calls).toEqual([])
+})
+
+test("a logout without a credential event refuses the waiting message with the login cause", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  const pending = track(server, "old account")
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValueOnce(account("old")).mockResolvedValue(undefined)
+  probes[0].resolve(inventory)
+  await flush()
+  expect(errorText(pending.result)).toContain("Not logged in")
+  expect(calls).toEqual([])
+})
+
+test("a message that never waited is sent without an account check", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  probes[0].resolve(inventory)
+  await flush()
+  const reads = server.raw.integration.connection.active.mock.calls.length
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  expect(await send(server, "direct")).toEqual({ ok: "sent" })
+  expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads)
+})
+
+test("a connection without an identity is not compared", async () => {
+  const server = await setupServer({}, "/project", undefined, { integrationID: "kiro", label: "before" })
+  const pending = track(server, "queued")
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValue({ integrationID: "kiro", label: "after" })
+  probes[0].resolve(inventory)
+  expect(await pending.promise).toEqual({ ok: "sent" })
+})
+
+test("messages keep their order while the account is checked", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const first = track(server, "first")
+  await flush()
+  const second = track(server, "second")
+  await flush()
+  const reads = heldReads(server)
+  probes[0].resolve(inventory)
+  await flush()
+  reads[0].resolve(account("current"))
+  await flush()
+  expect(reads).toHaveLength(2)
+  const third = track(server, "third")
+  await flush()
+  expect(calls).toEqual([])
+  reads[1].resolve(account("current"))
+  await Promise.all([first.promise, second.promise, third.promise])
+  expect(calls).toEqual(["first", "second", "third"])
+  expect(reads).toHaveLength(2)
+})
+
+test("a failed account check refuses the waiting messages", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const pending = track(server, "queued")
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValueOnce(account("current"))
+    .mockRejectedValueOnce(new Error("database is locked"))
+  probes[0].resolve(inventory)
+  await flush()
+  expect(errorText(pending.result)).toContain("Kiro startup check failed; this message was not sent: database is locked")
+  expect(calls).toEqual([])
+})
