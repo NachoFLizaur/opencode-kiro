@@ -16,7 +16,7 @@ import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } fro
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
-import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
+import { isEngineRefusal, isMissingCli, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import { ACCOUNT_CHANGED, type StartupState } from "./startup.js"
 
@@ -326,9 +326,10 @@ export function createDiscover(
     } catch (error) {
       // superseded mid-flight: the outcome no longer matters, stay silent
       if (gen !== state.generation) return
-      const terminal = isEngineRefusal(describeError(error)) || isNotLoggedInMessage(error)
+      const missingCli = isMissingCli(describeError(error))
+      const terminal = missingCli || isEngineRefusal(describeError(error)) || isNotLoggedInMessage(error)
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
-      if (terminal) state.startup?.({ kind: "failed", error })
+      if (terminal) state.startup?.({ kind: "failed", error, missingCli })
       else if (state.snapshot !== undefined || delay === undefined) ready()
       else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
       const next =

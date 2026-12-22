@@ -175,7 +175,7 @@ export async function registerAisdkHook(
   options: KiroPluginOptions,
   engine?: Pick<EngineReporter, "observe" | "succeeded">,
   modelAvailable: (id: string) => boolean = () => true,
-  startup?: { wrap<T>(model: T, id: string): T },
+  startup?: { wrap<T>(model: T, id: string, ownEnv?: boolean): T },
 ): Promise<() => Promise<void>> {
   let warned = false
   // providerID scoping per installed d.ts ModelHookOptions
@@ -263,7 +263,7 @@ export async function registerAisdkHook(
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
         }, () => engine?.succeeded(provider,
           { cwd: event.options.cwd, env: event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
-        if (startup) event.language = startup.wrap(event.language, id)
+        if (startup) event.language = startup.wrap(event.language, id, event.options.env !== undefined)
       },
       { providerID: KIRO_PROVIDER_ID },
     )

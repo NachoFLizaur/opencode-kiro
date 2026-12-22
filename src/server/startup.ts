@@ -4,7 +4,7 @@ import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 export type StartupState =
   { kind: "pending"; nonFinalFailure?: boolean } |
   { kind: "ready"; models?: readonly { modelId: string }[] } |
-  { kind: "failed"; error: unknown } |
+  { kind: "failed"; error: unknown; missingCli?: boolean } |
   { kind: "invalidated" }
 
 /** Refusal texts shared with the retry guard, which must recognize every one of them. */
@@ -40,7 +40,24 @@ export function createStartupQueue(
     if (visible) { visible = false; notify(false) }
   }
 
-  function run<T>(id: string, signal: AbortSignal | undefined, action: () => PromiseLike<T>): Promise<T> {
+  /** True when a request may be sent, false while it must wait; throws its refusal. */
+  const admits = (id: string, ownEnv: boolean, expired: boolean): boolean => {
+    if (disposed || state.kind === "invalidated") throw cancelled()
+    if (state.kind === "failed") {
+      // Discovery only searched the host's PATH; the SDK searches the provider's own environment.
+      if (state.missingCli && ownEnv) return true
+      throw state.error
+    }
+    const models = state.kind === "ready" ? state.models : undefined
+    if (expired && (!nonFinalAnswer || models)) throw timeout()
+    if (state.kind === "pending" && !expired) return false
+    if (models && !models.some((model) => model.modelId === id)) throw new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`)
+    return true
+  }
+
+  function run<T>(
+    id: string, ownEnv: boolean, signal: AbortSignal | undefined, action: () => PromiseLike<T>,
+  ): Promise<T> {
     const deadline = performance.now() + WAIT_MS
     return new Promise<T>((resolve, reject) => {
       let settled = false
@@ -62,17 +79,8 @@ export function createStartupQueue(
         reject: fail,
         resume() {
           if (settled) return
-          if (disposed) return fail(cancelled())
           if (signal?.aborted) return abort()
-          if (state.kind === "failed") return fail(state.error)
-          if (state.kind === "invalidated") return fail(cancelled())
-          const expired = performance.now() >= deadline
-          const fallback = nonFinalAnswer && (state.kind === "pending" || state.models === undefined)
-          if (expired && !fallback) return fail(timeout())
-          if (state.kind === "pending" && !expired) return
-          if (state.kind === "ready" && state.models && !state.models.some((model) => model.modelId === id)) {
-            return fail(new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`))
-          }
+          try { if (!admits(id, ownEnv, performance.now() >= deadline)) return } catch (error) { return fail(error) }
           settled = true
           cleanup()
           try { Promise.resolve(action()).then(resolve, reject) } catch (error) { reject(error) }
@@ -124,7 +132,7 @@ export function createStartupQueue(
       for (const waiter of [...waiters]) waiter.reject(cancelled())
       quiet()
     },
-    wrap<T>(model: T, id: string): T {
+    wrap<T>(model: T, id: string, ownEnv = false): T {
       if (typeof model !== "object" || model === null) return model
       if (!["doStream", "doGenerate"].some((key) => typeof Reflect.get(model, key) === "function")) return model
       return new Proxy(model, {
@@ -132,7 +140,7 @@ export function createStartupQueue(
           const method = Reflect.get(target, key, receiver)
           if (typeof method !== "function") return method
           if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) =>
-            run(id, options.abortSignal, () => {
+            run(id, ownEnv, options.abortSignal, () => {
               turns.requestSent(options.headers)
               return Reflect.apply(method, target, [options])
             })
@@ -152,7 +160,7 @@ export function createStartupQueue(
                     if (options.abortSignal?.aborted) forward()
                     acquiring = run<
                       Awaited<ReturnType<Language["doStream"]>>
-                    >(id, abort.signal, () => {
+                    >(id, ownEnv, abort.signal, () => {
                       turns.requestSent(options.headers)
                       return Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])
                     })
