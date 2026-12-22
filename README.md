@@ -105,7 +105,7 @@ directory; omit the `options` object entirely to get the defaults.
 |---|---|---|---|
 | `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
 | `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
-| `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. Discovery triggered by login/credential events still runs. |
+| `discover` | boolean | `true` | Set `false` to skip the model check at startup. A later login or credential change still starts one, and messages may wait for it. |
 | `engine` | `"v2"` or `"v3"` | SDK default | Only in releases after 0.5.2. Omit it to let the SDK choose: v3, with automatic fallback to v2. An invalid value is ignored with one log line. See [Engines](#engines). |
 | `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
@@ -172,8 +172,9 @@ a fallback for kiro-cli installations that cannot run v3.
 - **What the notice reports:** the engine of the running Kiro process. Before one runs,
   it is the engine found by the model check. With `discover: false` it appears after
   the first successful message; if that message used no tools and `engine` is unset, the
-  plugin starts one short check about five seconds later. The status is cleared when
-  the Kiro process stops.
+  plugin starts one short check about five seconds later. A failed check is repeated
+  after a later message, until three in a row have failed. The status is cleared when the
+  Kiro process stops.
 
 The plugin never passes `trustAllTools`. With SDK 4.0.0, only calls to the session's own
 OpenCode tools are approved, once per call, on both engines.
@@ -370,9 +371,10 @@ longer than starting v2. After about one second the TUI shows `Kiro is startingâ
 three seconds and the server logs one line. `opencode run` shows it only in the server
 log. Interrupting a waiting message drops it; it is not sent later.
 
-- **A message waits at most 60 seconds.** Without any answer from Kiro by then, it fails
+- **A message waits up to 60 seconds.** Without any answer from Kiro by then, it fails
   and is not sent. If a check failed for a temporary reason in the meantime, the message
-  is sent without a model list and Kiro checks the model.
+  is sent without a model list and Kiro checks the model. Before that, the plugin checks
+  once more that the account is the same, which can add up to 5 seconds.
 - **Final failures end the wait at once.** kiro-cli is missing or logged out, or the
   engine cannot run: all waiting messages fail with that cause. The next message starts
   a fresh check, so a login or install in a terminal works without `/connect`. If only
@@ -383,8 +385,9 @@ log. Interrupting a waiting message drops it; it is not sent later.
 - **A model missing from your account's list** fails by name.
 
 Once a list is known, later checks do not pause messages, unless the account changes or
-a check ends in a final failure. With `discover: false`, messages do not wait. Logins
-and credential changes still start a check.
+a check ends in a final failure. `discover: false` skips only the check at startup, so
+the first messages do not wait. A later login or credential change still starts a check,
+and messages may wait for it.
 
 ### Failures and retries
 

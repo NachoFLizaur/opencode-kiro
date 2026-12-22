@@ -84,9 +84,10 @@ message.
 The plugin never passes `trustAllTools`. With SDK 4.0.0 only calls to the session's own
 OpenCode tools are approved, once per call, on both engines.
 
-A message waits at most 60 seconds for Kiro to start. Interrupting drops a waiting
-message. OpenCode's toast API can only show a toast, not clear or change one, so a
-hovered toast can delay the next one. `opencode run` shows the wait only in the server log.
+A message waits up to 60 seconds for Kiro to start, plus up to 5 seconds for a last
+account check. Interrupting drops a waiting message. OpenCode's toast API can only show a
+toast, not clear or change one, so a hovered toast can delay the next one. `opencode run`
+shows the wait only in the server log.
 
 OpenCode has no per-call stop for plugins, so a tool call that Kiro cancels stops the
 whole run. Calls cancelled before they start are refused (newest 1024). A tool must honor

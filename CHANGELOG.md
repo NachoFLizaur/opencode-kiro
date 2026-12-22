@@ -36,8 +36,9 @@ until the next release.
   TUI toast.
 - **28 bundled models.** Kiro's models are available at startup, before kiro-cli answers
   and without a models.dev catalogue. The list for your account then replaces them.
-- **The first message waits for Kiro.** Messages sent during startup wait up to 60 seconds
-  instead of failing. The TUI shows `Kiro is starting…`.
+- **The first message waits for Kiro.** Messages sent during startup wait up to 60 seconds,
+  plus up to 5 seconds for a last account check, instead of failing. The TUI shows
+  `Kiro is starting…`.
 
 ### Changed
 
