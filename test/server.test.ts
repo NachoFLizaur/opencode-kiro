@@ -83,6 +83,7 @@ function createEventStream() {
   }
   const returned = vi.fn(async () => {
     ended = true
+    queue.length = 0
     wake()
     return { value: undefined, done: true as const }
   })
@@ -104,6 +105,7 @@ function createEventStream() {
   return {
     iterable: iterator as AsyncIterable<unknown>,
     push(event: unknown) {
+      if (ended) return
       queue.push(event)
       wake()
     },
@@ -479,6 +481,7 @@ test("event subscribers receive independent copies and close separately", async 
   const nextRead = second.next()
   events.push(credentialUpdatedEvent())
   await expect(nextRead).resolves.toEqual({ value: credentialUpdatedEvent(), done: false })
+  await expect(first.next()).resolves.toEqual({ value: undefined, done: true })
   await second.return!()
   for (const stream of events.streams) expect(stream.returned).toHaveBeenCalledOnce()
 })
