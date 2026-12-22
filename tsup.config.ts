@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { loadKiroModels } from "./scripts/kiro-models"
 
 const root = fileURLToPath(new URL(".", import.meta.url))
-const modelsDir = process.env.KIRO_MODELS_DIR ?? join(root, "models")
+const modelsDir = join(root, "models")
 
 export default defineConfig({
   entry: { server: "src/server.ts", tui: "src/tui.ts" },

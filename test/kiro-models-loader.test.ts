@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "smol-toml"
-import { afterEach, describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { loadKiroModels, validateKiroModelEntries } from "../scripts/kiro-models"
 
 const MINIMAL = `name = "Example"
@@ -75,6 +75,20 @@ describe("Kiro model file loading", () => {
     const models = loadKiroModels(fileURLToPath(new URL("../models/", import.meta.url)))
     expect(models).toHaveLength(25)
     expect(new Set(models.map(({ id }) => id)).size).toBe(25)
+  })
+
+  test("the build ignores a model directory from the environment", async () => {
+    vi.stubEnv("KIRO_MODELS_DIR", await fixture())
+    try {
+      const { default: config } = await import("../tsup.config")
+      const [plugin] = (config as { esbuildPlugins: { setup(build: unknown): void }[] }).esbuildPlugins
+      let load!: () => { contents: string }
+      plugin.setup({ onResolve() {}, onLoad(_: unknown, callback: typeof load) { load = callback } })
+      const models = loadKiroModels(fileURLToPath(new URL("../models/", import.meta.url)))
+      expect(load().contents).toBe(`export default ${JSON.stringify(models)}`)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   test.each([
