@@ -137,7 +137,7 @@ describe("bundled Kiro models", () => {
       inputModalities: ["text", "image"],
       outputModalities: ["text"],
       context: 986000,
-      output: 128000,
+      output: 64000,
       efforts: ["none", "low", "medium", "high", "xhigh", "max"],
     })
     expect(entries.get("qwen3-coder-next")).toEqual({
@@ -169,7 +169,10 @@ describe("bundled Kiro models", () => {
       context: 1000000,
       output: 64000,
     })
-    expect(entries.get("claude-sonnet-5")).toMatchObject({ releaseDate: "2026-06-29" })
+    expect(entries.get("claude-sonnet-5")).toMatchObject({ releaseDate: "2026-06-29", output: 64000 })
+    for (const id of ["claude-opus-4.8", "claude-opus-5"]) {
+      expect(entries.get(id)).toMatchObject({ context: 1000000, output: 64000 })
+    }
     expect(entries.get("amazon-ergo")).toMatchObject({
       name: "Ergo 1.0", family: "ergo", releaseDate: "2026-12-01",
       temperature: false, context: 1000000, output: 131072,
@@ -196,7 +199,7 @@ describe("bundled Kiro models", () => {
       inputModalities: ["text", "image"], efforts: ["low", "medium", "high", "xhigh"],
     })
     for (const id of ["gpt-5.6-sol", "gpt-5.6-terra"]) {
-      expect(entries.get(id)).toMatchObject({ context: 986000, temperature: true })
+      expect(entries.get(id)).toMatchObject({ context: 986000, output: 64000, temperature: true })
     }
     expect(entries.get("deepseek-3.2")).toMatchObject({ context: 164000, output: 8192 })
     expect(entries.get("glm-5")).toMatchObject({ context: 200000, output: 131072 })

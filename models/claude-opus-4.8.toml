@@ -17,7 +17,7 @@ values = ["low", "medium", "high", "xhigh", "max"]
 
 [limit]
 context = 1_000_000
-output = 128_000
+output = 64_000
 
 [modalities]
 input = ["text", "image"]
