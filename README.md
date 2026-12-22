@@ -358,7 +358,8 @@ existing `kiro` entry in a local catalogue is replaced; its provider settings ar
 After login, Kiro's list for your account decides:
 
 - Bundled models that are not in the list are removed. An empty list removes all of them.
-- New model IDs are added with OpenCode's default limits.
+- New model IDs are added with OpenCode's default output limit and a context limit of
+  199,999 tokens as a placeholder. A limit you configure for such a model is used instead.
 - Known models keep their bundled limits. When Kiro reports effort levels for a model,
   they replace the bundled ones.
 - If the list cannot be read, or contains an ID twice, the last good list stays.

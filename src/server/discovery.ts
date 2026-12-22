@@ -162,6 +162,9 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
     .map((effort) => ({ id: effort as Model.VariantID, settings: effortSettings(effort) }))
 }
 
+/** Context limit of models known only from discovery; differs from the host's 200,000, which a user may configure. */
+export const UNKNOWN_CONTEXT = 199_999
+
 // Bundled metadata fills gaps until a successful inventory takes authority, even if empty.
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
   editor.add({ info: { id: KIRO_PROVIDER_ID as Provider.ID, name: KIRO_INTEGRATION_NAME,
@@ -188,6 +191,7 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
     editor.models.update(KIRO_PROVIDER_ID, model.modelId, (entry) => {
       entry.name = model.name || model.modelId
       entry.modelID = model.modelId as Model.ID
+      entry.limit = { ...entry.limit, context: UNKNOWN_CONTEXT }
       applyEfforts(entry, model)
     })
   }

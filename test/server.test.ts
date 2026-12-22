@@ -1108,9 +1108,8 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     expect([...record!.models.keys()]).toEqual(["future-model", "model-b"])
     expect(record!.models.get("future-model")).toEqual({
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("future-model")),
-      name: "Future Model", modelID: "future-model",
+      name: "Future Model", modelID: "future-model", limit: { context: 199_999, output: 32_000 },
     })
-    expect(record!.models.get("future-model")!.limit).toEqual({ context: 200_000, output: 32_000 })
     expect(record!.models.get("future-model")!.variants).toEqual([])
     expect(record!.models.get("model-b")!.name).toBe("model-b") // falls back to the id
     expect(record!.provider.settings).toEqual(before.provider.settings)
@@ -1265,7 +1264,7 @@ describe("discovery: provider editor contract", () => {
     },
   )
 
-  test.each(["absent", "empty"])("%s seed publishes runtime models with the host default context window", async (seed) => {
+  test.each(["absent", "empty"])("%s seed publishes runtime models with a placeholder context window", async (seed) => {
     const h = guardedContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([
@@ -1294,10 +1293,11 @@ describe("discovery: provider editor contract", () => {
     expect(record.models.get("model-a")).toEqual({
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-a")),
       modelID: "model-a", name: "Model A", settings: { effort: "high" },
-      variants: [{ id: "high", settings: { effort: "high" } }],
+      variants: [{ id: "high", settings: { effort: "high" } }], limit: { context: 199_999, output: 32_000 },
     })
     expect(record.models.get("model-b")).toEqual({
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-b")),
+      limit: { context: 199_999, output: 32_000 },
       modelID: "model-b", name: "model-b",
     })
     expect(record.provider).toEqual({

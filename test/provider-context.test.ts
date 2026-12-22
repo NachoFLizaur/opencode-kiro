@@ -107,7 +107,24 @@ test("a configured context window wins over the model limit and stays out of the
   expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ contextWindows: expect.anything() }))
 })
 
-test("the host's default limit is not forwarded for an unknown model", async () => {
+test("a model known only from discovery has no window of its own until one is configured", async () => {
+  const server = await setupServer()
+  vi.mocked(listModels).mockResolvedValue([{ modelId: "future-model", name: "Future", runtimeEfforts: [] }])
+  server.credentialChanged()
+  await flush()
+  const catalog = providerEditor()
+  server.transform(catalog.editor)
+  const { limit } = catalog.records.get("kiro")!.models.get("future-model")!
+  const sdk = await server.sdk({}) as KiroACPProvider
+  await server.language(sdk, limit.context, {}, "future-model", limit.output)
+  await server.language(sdk, 200_000, {}, "future-model", 32_000)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["future-model", undefined],
+    ["future-model", { contextWindow: 200_000 }],
+  ])
+})
+
+test("a limit equal to the host's default is forwarded", async () => {
   const server = await setupServer({ discover: false })
   const sdk = await server.sdk({}) as KiroACPProvider
   await server.language(sdk, 200_000, {}, "model-a", 32_000)
@@ -115,7 +132,7 @@ test("the host's default limit is not forwarded for an unknown model", async () 
   await server.language(sdk, 200_000, {}, "model-a", 64_000)
   await server.language(sdk, 200_000, {}, "claude-sonnet-4.5", 32_000)
   expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
-    ["model-a", undefined],
+    ["model-a", { contextWindow: 200_000 }],
     ["model-a", { contextWindow: 200_000 }],
     ["model-a", { contextWindow: 200_000 }],
     ["claude-sonnet-4.5", { contextWindow: 200_000 }],
