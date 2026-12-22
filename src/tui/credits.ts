@@ -1,6 +1,6 @@
 // pure credit helpers (no opentui/solid imports, so they test under plain Node).
-// The host stores metadata[providerMetadataKey] key-unwrapped, so credits live at part.state.credits /
-// part.state.creditsUnit on text and reasoning content parts — never nested under a provider key.
+// The host stores metadata[providerMetadataKey] key-unwrapped on text and reasoning content parts, never nested
+// under a provider key: in `native` since OpenCode 2.1 (anomalyco/opencode#57260), in `state` before.
 // dedupe: count once per message; text and reasoning parts carry the same turn total (dual emission), so last-carrier-wins and parts are never summed.
 
 /** Any part-like object. `object` (not `{ state?: unknown }`) so state-less content-part variants stay assignable. */
@@ -48,16 +48,16 @@ export function readCreditState(state: unknown): PartCredits | undefined {
   }
 }
 
-/** Only text and reasoning content parts carry kiro metadata. */
-function carrierState(part: CreditPart): unknown {
-  if (!isRecord(part)) return undefined
-  if (part.type !== "text" && part.type !== "reasoning") return undefined
-  return part.state
+/** Read the credits of a content part or ended event: `native`, or `state` on OpenCode 2.0.x. */
+export function readCarrierCredits(carrier: Record<string, unknown>): PartCredits | undefined {
+  return readCreditState(carrier.native) ?? readCreditState(carrier.state)
 }
 
-/** Read key-unwrapped `state.credits`/`state.creditsUnit` from a text or reasoning content part. */
+/** Read the credits of a content part; only text and reasoning parts carry kiro metadata. */
 export function readPartCredits(part: CreditPart): PartCredits | undefined {
-  return readCreditState(carrierState(part))
+  if (!isRecord(part)) return undefined
+  if (part.type !== "text" && part.type !== "reasoning") return undefined
+  return readCarrierCredits(part)
 }
 
 /** One message's credits, deduped by the last-carrier-wins rule (parts never summed); unit from the most recent carrier. */

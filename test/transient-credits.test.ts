@@ -56,6 +56,16 @@ describe("recordTextEnded", () => {
     expect(store.entries.size).toBe(2)
   })
 
+  test("records native credits until durable native credits replace them", () => {
+    const store = createTransientStore()
+    const native = { credits: 1.5, creditsUnit: "credit" }
+    recordTextEnded(store, { data: { sessionID: "sess", assistantMessageID: "msg_1", ordinal: 0, native } })
+    expect([...store.entries.values()]).toEqual([{ credits: 1.5, unit: "credit" }])
+
+    reconcile(store, "sess", [assistant("msg_1", [{ type: "text", native }])])
+    expect(store.entries.size).toBe(0)
+  })
+
   test("ignores events without valid credit state or tuple identifiers", () => {
     const store = createTransientStore()
 

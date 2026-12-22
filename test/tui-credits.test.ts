@@ -25,8 +25,8 @@ import {
 } from "../src/tui/logout"
 
 // Credit-helper + TUI wiring tests. Fixtures are plain content-part shaped
-// objects carrying key-unwrapped state (`part.state.credits` /
-// `part.state.creditsUnit`) - never `part.state.kiro` and never the legacy
+// objects carrying key-unwrapped credits (`part.native` since OpenCode 2.1,
+// `part.state` before) - never `part.state.kiro` and never the legacy
 // `part.metadata.kiro` (both are forbidden read shapes). Core hazard is dual
 // emission: one message carries the same turn total on its text and reasoning
 // parts, so credits count once per message (last carrier wins).
@@ -87,6 +87,30 @@ describe("readPartCredits (v2 state shape)", () => {
     expect(readPartCredits(statePart("step-start", { credits: 1, creditsUnit: "credit" }))).toBeUndefined()
     expect(readPartCredits(statePart("tool", { credits: 1 }))).toBeUndefined()
     expect(readPartCredits({} as CreditPart)).toBeUndefined()
+  })
+})
+
+describe("readPartCredits (native shape, OpenCode 2.1+)", () => {
+  test.each(["text", "reasoning"])("reads credits from %s part native data", (type) => {
+    expect(readPartCredits({ type, native: { credits: 1.5, creditsUnit: "credit" } })).toEqual({
+      credits: 1.5,
+      unit: "credit",
+    })
+  })
+
+  test("native wins over state, also at zero credits, and the two are never mixed", () => {
+    const part = { type: "text", native: { credits: 0 }, state: { credits: 9, creditsUnit: "credit" } }
+    expect(readPartCredits(part)).toEqual({ credits: 0, unit: undefined })
+  })
+
+  test("native data without credits falls back to state", () => {
+    const native = { status: { stalledMs: 66_000 } }
+    const part = { type: "text", native, state: { credits: 2, creditsUnit: "credit" } }
+    expect(readPartCredits(part)).toEqual({ credits: 2, unit: "credit" })
+  })
+
+  test("rejects the wrapped native.kiro shape", () => {
+    expect(readPartCredits({ type: "text", native: { kiro: { credits: 7 } } })).toBeUndefined()
   })
 })
 
@@ -703,7 +727,7 @@ describe("footer chip claim (prompt.footer.status)", () => {
   })
 })
 
-describe("credits carried by the reasoning-ended event", () => {
+describe("credits carried by ended events", () => {
   const chipText = (mock: MockTuiContext): string | null => {
     const chip = (renderSlot(mock, "prompt.footer.status", { sessionID: "sess", mode: "normal" }) as () => FakeDomNode | null)()
     return chip === null ? null : (chip.children[0] as () => string)()
@@ -751,6 +775,25 @@ describe("credits carried by the reasoning-ended event", () => {
     // box: header and total only
     expect(await boxLines(mock)).toEqual(["Kiro", "2 credits"])
     await cleanup()
+  })
+
+  test.each(["text", "reasoning"])("native credits of a %s part show live and after reopening", async (type) => {
+    const native = { credits: 2, creditsUnit: "credit" }
+    const message = (part: CreditPart) => ({ sess: [{ id: "msg_1", type: "assistant", content: [part] }] })
+    const live = makeTuiContext({ messages: message({ type, text: "answer" }) })
+    const cleanup = await setupPlugin(live)
+    live.listeners.find((listener) => listener.event === `session.${type}.ended`)!.handler({
+      data: { sessionID: "sess", assistantMessageID: "msg_1", ordinal: 0, native },
+    })
+    expect(chipText(live)).toBe("2 credits")
+    expect(await boxLines(live)).toEqual(["Kiro", "2 credits"])
+    await cleanup()
+
+    const reopened = makeTuiContext({ messages: message({ type, native }) })
+    const cleanupReopened = await setupPlugin(reopened)
+    expect(chipText(reopened)).toBe("2 credits")
+    expect(await boxLines(reopened)).toEqual(["Kiro", "2 credits"])
+    await cleanupReopened()
   })
 })
 

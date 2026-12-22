@@ -1,5 +1,5 @@
 // Pure transient-credit store: works around the live TUI `session.text.ended` reducer, which
-// copies the completed text but omits `event.data.state` (the reasoning branch does copy state).
+// copies the completed text but omits its `native` or `state` data (the reasoning branch does copy it).
 // A text-only response therefore lacks credits in live TUI state even though the durable record
 // has them; this module retains the event's credit state and merges it with durable data under
 // the one-carrier-per-assistant-message rule. Because the SDK attaches the credits to whichever
@@ -10,7 +10,7 @@
 // Invariants:
 //   - Content parts are ID-less: tuples key by (sessionID, assistantMessageID, ordinal) only —
 //     never by a content-part ID (see the KeyParts type-level guard below).
-//   - Durable `part.state` is authoritative: when any durable part of a message carries valid credit
+//   - Durable part data is authoritative: when any durable part of a message carries valid credit
 //     state, the durable value is used and transient values for that message are ignored (merge) and
 //     deleted (reconcile). Transient and durable are never summed for one message.
 //   - No solid/opentui/plugin imports: stays plain-Node testable.
@@ -18,7 +18,7 @@
 import {
   addMessageCredits,
   messageCredits,
-  readCreditState,
+  readCarrierCredits,
   type CreditPart,
   type PartCredits,
   type SessionCredits,
@@ -40,14 +40,14 @@ export interface TransientCreditStore {
 
 /**
  * Minimal structural shape shared by the `session.text.ended` and `session.reasoning.ended` events
- * (per the installed `@opencode/client` d.ts: `data: { sessionID, assistantMessageID, ordinal, text,
- * state? }`). Kept local so this module never imports the plugin package.
+ * (`native` since OpenCode 2.1, `state` before). Kept local so this module never imports the plugin package.
  */
 export interface TextEndedEvent {
   readonly data: {
     readonly sessionID: string
     readonly assistantMessageID: string
     readonly ordinal: number
+    readonly native?: object
     readonly state?: object
   }
 }
@@ -85,17 +85,18 @@ function isValidKeyPart(value: unknown): value is string {
 /**
  * Record the credit state carried by a `session.text.ended` or `session.reasoning.ended` event.
  * Stores only when the tuple identifiers are valid and the state passes the same validation as
- * durable part reads (`readCreditState`: finite numeric credits, non-empty string unit). No-op
+ * durable part reads (`readCarrierCredits`: finite numeric credits, non-empty string unit). No-op
  * otherwise, so a state without credits records nothing.
  */
 export function recordTextEnded(store: TransientCreditStore, event: TextEndedEvent): void {
   const data: unknown = event?.data
   if (typeof data !== "object" || data === null) return
-  const { sessionID, assistantMessageID, ordinal, state } = data as Record<string, unknown>
+  const carrier = data as Record<string, unknown>
+  const { sessionID, assistantMessageID, ordinal } = carrier
   // Runtime guard rail: only the (sessionID, assistantMessageID, ordinal) tuple may key an entry.
   if (!isValidKeyPart(sessionID) || !isValidKeyPart(assistantMessageID)) return
   if (typeof ordinal !== "number" || !Number.isInteger(ordinal) || ordinal < 0) return
-  const credits = readCreditState(state)
+  const credits = readCarrierCredits(carrier)
   if (!credits) return
   store.entries.set(transientKey(sessionID, assistantMessageID, ordinal), credits)
 }
