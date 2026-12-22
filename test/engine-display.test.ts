@@ -2,12 +2,35 @@ import type { Plugin } from "@opencode/plugin"
 import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { afterEach, expect, test, vi } from "vitest"
 import { createEngineReporter, observeEngineModel, type EngineStatus } from "../src/server/engine"
-import { createEngineWatcher, engineNotice } from "../src/tui/engine"
+import { engineNotice } from "../src/tui/engine"
+import { createTuiHost, flush } from "./helpers/tui-host"
+
+// Node resolves solid-js to its server build, where effects never run.
+vi.mock("solid-js", () => vi.importActual("solid-js/dist/solid.js"))
+vi.mock("@opentui/solid", () => ({}))
 
 afterEach(() => vi.restoreAllMocks())
 
 const fallback: EngineStatus = { engine: "v2", selection: "default", ready: true, fallbackReason: "--workspace-trust rejected" }
-const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }
+const explicit: EngineStatus = { engine: "v3", selection: "explicit", ready: true }
+const project = { directory: "/project" }
+const other = { directory: "/other" }
+const fallbackToast = {
+  title: "Kiro", message: "Engine v2 (default); fallback: --workspace-trust rejected", variant: "warning", duration: 10_000,
+}
+const explicitToast = { title: "Kiro", message: "Engine v3 (explicit)", variant: "info", duration: 5_000 }
+const engineHost = (statuses: Record<string, EngineStatus | null>, location?: typeof project) => {
+  const host = createTuiHost(location)
+  host.status.mockImplementation(async (id, from) => id === "kiro.engine" ? statuses[from!.directory] : { waiting: false })
+  return host
+}
+const pendingEngineHost = (location: typeof project) => {
+  const host = createTuiHost(location)
+  const replies: Array<(value: unknown) => void> = []
+  host.status.mockImplementation((id) => id === "kiro.engine" ?
+    new Promise((resolve) => { replies.push(resolve) }) : Promise.resolve({ waiting: false }))
+  return { ...host, replies }
+}
 
 test("logs and retains active engine without reloading integrations; disposal blocks late reports", () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -64,37 +87,113 @@ test.each([undefined, {}, { ...fallback, ready: false }, { ...fallback, engine: 
   "does not show malformed or unready status %j", (status) => expect(engineNotice(status)).toBeUndefined(),
 )
 
-test("TUI shows RPC status and updates without refreshing integrations or providers", async () => {
-  let listener!: (event: { data: unknown; location?: { directory: string } }) => void
-  const show = vi.fn()
-  const unsubscribe = vi.fn()
-  const status = vi.fn(async () => fallback)
-  const on = vi.fn((_name: "changed", handler: typeof listener) => { listener = handler; return unsubscribe })
-  const watcher = createEngineWatcher({ location: { directory: "/project" }, ui: { toast: { show } },
-    client: { rpc: () => ({ status, events: { on } }) } })
+test("TUI shows RPC status and updates once per change, only for its own location", async () => {
+  const host = engineHost({ "/project": fallback }, project)
+  const dispose = await host.setup()
   await flush()
-  expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", message: "Engine v2 (default); fallback: --workspace-trust rejected", variant: "warning", duration: 10_000 })
-  listener({ location: { directory: "/project" }, data: fallback })
-  listener({ location: { directory: "/other" }, data: { engine: "v3", ready: true, selection: "explicit" } })
-  expect(show).toHaveBeenCalledOnce()
-  listener({ location: { directory: "/project" }, data: { engine: "v3", ready: true, selection: "explicit" } })
-  expect(show).toHaveBeenLastCalledWith({ title: "Kiro", message: "Engine v3 (explicit)", variant: "info", duration: 5_000 })
-  expect(status).toHaveBeenCalledExactlyOnceWith({}, { location: { directory: "/project" }, signal: expect.any(AbortSignal) })
-  watcher.dispose()
-  listener({ location: { directory: "/project" }, data: fallback })
-  await flush()
-  expect(show).toHaveBeenCalledTimes(2)
-  expect(unsubscribe).toHaveBeenCalledOnce()
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(fallbackToast)
+  expect(host.status).toHaveBeenCalledWith("kiro.engine", project)
+  host.engine(fallback, project)
+  host.engine(explicit, other)
+  host.engine(explicit)
+  expect(host.show).toHaveBeenCalledOnce()
+  host.engine(explicit, project)
+  expect(host.show).toHaveBeenCalledTimes(2)
+  expect(host.show).toHaveBeenLastCalledWith(explicitToast)
+  await dispose()
 })
 
-test("disposing during the RPC query suppresses a late toast", async () => {
-  let resolve!: (value: unknown) => void
-  const show = vi.fn()
-  const watcher = createEngineWatcher({ location: { directory: "/project" }, ui: { toast: { show } }, client: { rpc: () => ({
-    status: () => new Promise<unknown>((done) => { resolve = done }), events: { on: () => () => {} },
-  }) } })
-  watcher.dispose()
-  resolve(fallback)
+test("switching location shows the new location's engine and ignores the old one's", async () => {
+  const host = engineHost({ "/project": fallback, "/other": explicit }, project)
+  const dispose = await host.setup()
   await flush()
-  expect(show).not.toHaveBeenCalled()
+  host.setLocation(other)
+  await flush()
+  expect(host.show).toHaveBeenCalledTimes(2)
+  expect(host.show).toHaveBeenLastCalledWith(explicitToast)
+  host.engine({ ...explicit, selection: "default" }, project)
+  host.setLocation(project)
+  await flush()
+  expect(host.show).toHaveBeenCalledTimes(2)
+  await dispose()
+})
+
+test("a reply for the previous location is dropped", async () => {
+  const host = pendingEngineHost(project)
+  const dispose = await host.setup()
+  host.setLocation(other)
+  host.replies[0]!(fallback)
+  await flush()
+  expect(host.show).not.toHaveBeenCalled()
+  host.replies[1]!(explicit)
+  await flush()
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(explicitToast)
+  await dispose()
+})
+
+test("nothing is queried or shown until the location is known", async () => {
+  const host = engineHost({ "/project": explicit })
+  const dispose = await host.setup()
+  host.connect()
+  host.engine(explicit, project)
+  await flush()
+  expect(host.status).not.toHaveBeenCalled()
+  expect(host.show).not.toHaveBeenCalled()
+  host.setLocation(project)
+  await flush()
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(explicitToast)
+  await dispose()
+})
+
+test("an engine reported before the first connection is shown once connected", async () => {
+  const statuses: Record<string, EngineStatus | null> = { "/project": null }
+  const host = engineHost(statuses, project)
+  const dispose = await host.setup()
+  await flush()
+  statuses["/project"] = explicit
+  host.connect()
+  await flush()
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(explicitToast)
+  await dispose()
+})
+
+test("notices continue after a reconnect without repeating an unchanged engine", async () => {
+  const statuses: Record<string, EngineStatus | null> = { "/project": fallback }
+  const host = engineHost(statuses, project)
+  const dispose = await host.setup()
+  await flush()
+  for (const status of [null, fallback]) {
+    statuses["/project"] = status
+    host.connect()
+    await flush()
+  }
+  expect(host.show).toHaveBeenCalledOnce()
+  host.engine(explicit, project)
+  expect(host.show).toHaveBeenLastCalledWith(explicitToast)
+  await dispose()
+})
+
+test("only the latest of two queries for one location counts", async () => {
+  const host = pendingEngineHost(project)
+  const dispose = await host.setup()
+  host.connect()
+  expect(host.replies).toHaveLength(2)
+  host.replies[1]!(explicit)
+  await flush()
+  host.replies[0]!(fallback)
+  await flush()
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(explicitToast)
+  await dispose()
+})
+
+test("disposal ends every subscription, the location effect and pending queries", async () => {
+  const host = pendingEngineHost(project)
+  const dispose = await host.setup()
+  await dispose()
+  expect(host.listeners.size).toBe(0)
+  host.replies[0]!(fallback)
+  host.setLocation(other)
+  await flush()
+  expect(host.replies).toHaveLength(1)
+  expect(host.show).not.toHaveBeenCalled()
 })

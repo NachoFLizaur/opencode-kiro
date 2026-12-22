@@ -2,7 +2,11 @@ import type { Plugin } from "@opencode/plugin"
 import { afterEach, expect, test, vi } from "vitest"
 import { ENGINE_RPC } from "../src/engine-rpc"
 import { createEngineReporter, type EngineStatus } from "../src/server/engine"
-import { createEngineWatcher } from "../src/tui/engine"
+import { createTuiHost } from "./helpers/tui-host"
+
+// Node resolves solid-js to its server build, where effects never run.
+vi.mock("solid-js", () => vi.importActual("solid-js/dist/solid.js"))
+vi.mock("@opentui/solid", () => ({}))
 
 afterEach(() => vi.restoreAllMocks())
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
@@ -56,25 +60,20 @@ test("an unavailable RPC registration or a rejected notice cannot break engine r
 })
 
 test("a changed notice wins over an older in-flight status query", async () => {
+  const project = { directory: "/project" }
+  const host = createTuiHost(project)
   let query!: (value: unknown) => void
-  let changed!: (event: { data: unknown; location?: { directory: string } }) => void
-  let signal!: AbortSignal
-  const show = vi.fn()
-  const unsubscribe = vi.fn()
-  const watcher = createEngineWatcher({ data: { location: { default: () => ({ directory: "/project" }) } },
-    ui: { toast: { show } }, client: { rpc: () => ({
-      status: (_input, options) => { signal = options.signal; return new Promise((resolve) => { query = resolve }) },
-      events: { on: (_name, handler) => { changed = handler; return unsubscribe } },
-    }) } })
-  const fallback = { engine: "v2", selection: "default", ready: true, fallbackReason: "unsupported flag" }
-  changed({ data: fallback, location: { directory: "/project" } })
+  host.status.mockImplementation((id) => id === "kiro.engine" ?
+    new Promise((resolve) => { query = resolve }) : Promise.resolve({ waiting: false }))
+  const dispose = await host.setup()
+  host.engine({ engine: "v2", selection: "default", ready: true, fallbackReason: "unsupported flag" }, project)
   query(status)
   await flush()
-  expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", variant: "warning", duration: 10_000,
+  expect(host.show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", variant: "warning", duration: 10_000,
     message: "Engine v2 (default); fallback: unsupported flag" })
-  watcher.dispose()
-  expect(signal.aborted).toBe(true)
-  expect(unsubscribe).toHaveBeenCalledOnce()
+  await dispose()
+  expect(host.signals.every((signal) => signal.aborted)).toBe(true)
+  expect(host.listeners.size).toBe(0)
 })
 
 test("a rejected engine notice never escapes as an unhandled rejection", async () => {

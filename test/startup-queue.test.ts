@@ -1,9 +1,10 @@
 import { ACPClient, createKiroAcp, listModels, type KiroACPProvider, type ModelWithEfforts } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
 import type { Plugin } from "@opencode/plugin"
-import { createStartupWatcher } from "../src/tui/engine"
+import { watchNotices } from "../src/tui/engine"
 import { flush, providerEditor, setupServer } from "./helpers/server-harness"
 import { LOGGED_OUT_MESSAGES } from "./helpers/login-messages"
+import { createTuiHost } from "./helpers/tui-host"
 
 vi.mock("kiro-acp-ai-provider", () => ({
   ACPClient: class {
@@ -353,22 +354,19 @@ test("direct generation is released once after discovery", async () => {
 test("queue delay reaches the real startup RPC and native TUI show adapter once", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
   const handlers = new Map<string, Record<string, () => Promise<unknown>>>()
-  const listeners = new Map<string, (event: { data: unknown; location: { directory: string } }) => void>()
+  const project = { directory: "/project" }
+  const { context, emit, show, status } = createTuiHost(project)
+  status.mockImplementation((id) => handlers.get(id)!.status!())
   const rpc = {
     async register(definition: { id: string }, implementation: Record<string, () => Promise<unknown>>) {
       handlers.set(definition.id, implementation)
-      return { dispose: async () => {}, events: { emit: async (_name: string, data: unknown) => {
-        listeners.get(definition.id)?.({ data, location: { directory: "/project" } })
+      return { dispose: async () => {}, events: { emit: async (name: string, data: unknown) => {
+        emit(`rpc.${definition.id}.${name}`, data, project)
       } } }
     },
   } as unknown as Plugin.Context["rpc"]
   const server = await setupServer({}, "/project", rpc)
-  const show = vi.fn()
-  const watcher = createStartupWatcher({ location: { directory: "/project" }, ui: { toast: { show } },
-    client: { rpc: (definition) => ({
-      status: async () => handlers.get(definition.id)!.status!(),
-      events: { on: (_name, handler) => { listeners.set(definition.id, handler); return () => { listeners.delete(definition.id) } } },
-    }) } })
+  const dispose = watchNotices(context)
   const { language } = await request(server)
   const reader = (await language.doStream({ prompt: "first" })).stream.getReader()
   const pending = reader.read()
@@ -379,7 +377,7 @@ test("queue delay reaches the real startup RPC and native TUI show adapter once"
   await flush()
   expect(show).toHaveBeenLastCalledWith({ title: "Kiro", message: "Engine v3 (default)", variant: "info", duration: 5_000 })
   await reader.cancel()
-  watcher.dispose()
+  dispose()
 })
 
 test("an account switch supersedes the old in-flight inventory instead of releasing new waiters", async () => {

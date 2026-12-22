@@ -1,45 +1,62 @@
 import { afterEach, expect, test, vi } from "vitest"
-import * as watchers from "../src/tui/engine"
+import { createTuiHost, flush } from "./helpers/tui-host"
+
+// Node resolves solid-js to its server build, where effects never run.
+vi.mock("solid-js", () => vi.importActual("solid-js/dist/solid.js"))
+vi.mock("@opentui/solid", () => ({}))
 
 afterEach(() => vi.restoreAllMocks())
-const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve() }
 
-test("the TUI shows a short startup toast once and then the existing engine line", async () => {
-  let changed!: (event: { data: unknown; location?: { directory: string } }) => void
-  const show = vi.fn()
-  const unsubscribe = vi.fn()
-  const watcher = watchers.createStartupWatcher({ location: { directory: "/project" }, ui: { toast: { show } },
-    client: { rpc: (definition) => ({
-      status: async () => definition.id === "kiro.startup" ? { waiting: false } : { engine: "v3", selection: "default", ready: true },
-      events: { on: (_name, handler) => { changed = handler; return unsubscribe } },
-    }) } })
-  changed({ data: { waiting: true }, location: { directory: "/other" } })
-  expect(show).not.toHaveBeenCalled()
-  changed({ data: { waiting: true }, location: { directory: "/project" } })
-  changed({ data: { waiting: true }, location: { directory: "/project" } })
-  expect(show).toHaveBeenCalledExactlyOnceWith({ title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 3_000 })
+const project = { directory: "/project" }
+const other = { directory: "/other" }
+const engine = { engine: "v3", selection: "default", ready: true }
+const startingToast = { title: "Kiro", message: "Kiro is starting…", variant: "info", duration: 3_000 }
+const engineToast = { title: "Kiro", message: "Engine v3 (default)", variant: "info", duration: 5_000 }
+
+test.each([false, true])("the TUI shows one startup toast and then the engine line once (engine event: %s)", async (event) => {
+  const host = createTuiHost(project)
+  host.status.mockImplementation(async (id) => id === "kiro.startup" ? { waiting: false } : engine)
+  const dispose = await host.setup()
   await flush()
-  expect(show).toHaveBeenCalledOnce()
-  changed({ data: { waiting: false }, location: { directory: "/project" } })
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(engineToast)
+  host.show.mockClear()
+  host.startup(true, other)
+  expect(host.show).not.toHaveBeenCalled()
+  host.startup(true, project)
+  host.startup(true, project)
+  expect(host.show).toHaveBeenCalledExactlyOnceWith(startingToast)
+  if (event) host.engine(engine, project)
+  host.startup(false, project)
   await flush()
-  expect(show).toHaveBeenLastCalledWith({ title: "Kiro", message: "Engine v3 (default)", variant: "info", duration: 5_000 })
-  watcher.dispose()
-  expect(unsubscribe).toHaveBeenCalledOnce()
+  expect(host.show).toHaveBeenCalledTimes(2)
+  expect(host.show).toHaveBeenLastCalledWith(engineToast)
+  await dispose()
 })
 
-test("disposal and newer startup events suppress a late ready-engine query", async () => {
-  let changed!: (event: { data: unknown; location?: { directory: string } }) => void
-  let ready!: (value: unknown) => void
-  const show = vi.fn()
-  const watcher = watchers.createStartupWatcher({ location: { directory: "/project" }, ui: { toast: { show } },
-    client: { rpc: (definition) => ({
-      status: () => definition.id === "kiro.startup" ? Promise.resolve({ waiting: false }) : new Promise((resolve) => { ready = resolve }),
-      events: { on: (_name, handler) => { changed = handler; return () => {} } },
-    }) } })
-  changed({ data: { waiting: true }, location: { directory: "/project" } })
-  changed({ data: { waiting: false }, location: { directory: "/project" } })
-  watcher.dispose()
-  ready({ engine: "v3", selection: "default", ready: true })
+test("a startup event wins over an older status reply", async () => {
+  const host = createTuiHost(project)
+  let reply!: (value: unknown) => void
+  host.status.mockImplementation((id) => id === "kiro.startup" ?
+    new Promise((resolve) => { reply = resolve }) : Promise.resolve(null))
+  const dispose = await host.setup()
+  host.startup(false, project)
+  reply({ waiting: true })
   await flush()
-  expect(show).toHaveBeenCalledOnce()
+  expect(host.show).not.toHaveBeenCalled()
+  await dispose()
+})
+
+test("an older engine query cannot replace a newer engine notice when startup ends", async () => {
+  const host = createTuiHost(project)
+  const replies: Array<(value: unknown) => void> = []
+  host.status.mockImplementation((id) => id === "kiro.engine" ?
+    new Promise((resolve) => { replies.push(resolve) }) : Promise.resolve({ waiting: false }))
+  const dispose = await host.setup()
+  host.startup(true, project)
+  host.startup(false, project)
+  host.engine({ ...engine, engine: "v2" }, project)
+  for (const reply of replies) reply(engine)
+  await flush()
+  expect(host.show.mock.calls.map(([toast]) => toast.message)).toEqual(["Kiro is starting…", "Engine v2 (default)"])
+  await dispose()
 })
