@@ -3,8 +3,8 @@
 // The host retries unknown errors up to ten times and fires the `retry` session
 // hook with a decision the plugin may override. This module turns it into "do
 // not retry" for: not-logged-in errors, a missing kiro-cli, engine refusals,
-// agent-mode policy refusals, unknown model ids, and the startup queue's own
-// refusals. Every other error keeps the host's proposal.
+// agent-mode policy refusals, unknown model ids, conversations too large to
+// replay, and the startup queue's own refusals. Every other error keeps the host's proposal.
 //
 // Login matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
 // the machine-readable marker (`data.reason`) before the message phrases, and
@@ -52,6 +52,12 @@ const POLICY_CAUSES = new Set([
 /** How the SDK's own error starts when the environment it was given has no kiro-cli. */
 export const MISSING_CLI = "No kiro-cli executable on "
 
+// The same history is replayed on every attempt, so it stays too large.
+const REPLAY_TOO_LARGE = [
+  "System instructions and current query exceed the replay context window",
+  "Replay context window cannot retain tool call names",
+]
+
 function isStartupRefusal(message: string): boolean {
   return message.startsWith(STARTUP_TIMEOUT) || message.startsWith(STARTUP_CHECK_FAILED) ||
     message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
@@ -60,7 +66,8 @@ function isStartupRefusal(message: string): boolean {
 
 function isPermanent(message: string): boolean {
   return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) ||
-    message.includes(MISSING_CLI) || message.includes("Unknown model id: ")
+    message.includes(MISSING_CLI) || message.includes("Unknown model id: ") ||
+    REPLAY_TOO_LARGE.some((text) => message.includes(text))
 }
 
 function isPolicyRefusal(message: string): boolean {

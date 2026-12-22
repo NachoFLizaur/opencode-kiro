@@ -404,6 +404,7 @@ another attempt cannot help:
   `No supported Kiro engine`)
 - Kiro did not activate the configured agent safely, or a session reached its recovery limit
 - Kiro does not know the model ID
+- the conversation is too large to send to Kiro again
 - the message was refused while waiting: timeout, failed login check, shutdown, account
   change, or a model your account does not have
 

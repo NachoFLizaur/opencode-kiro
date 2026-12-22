@@ -19,6 +19,9 @@ test.each([
   "provider.unknown: No kiro-cli executable on an absolute PATH entry outside the current directory",
   'Unknown model id: "claude-future-9"',
   "Kiro did not activate the configured agent mode: registration notification overflow",
+  "System instructions and current query exceed the replay context window",
+  "provider.unknown: System instructions and current query exceed the replay context window",
+  "Replay context window cannot retain tool call names and truncation markers",
 ])("a permanent SDK failure is not replayed by host retries: %s", async (message) => {
   const guard = createRetryGuard({ loadMatcher: async () => () => false })
   const input: RetryInput = { error: { type: "unknown", message }, decision: { retry: true, delay: 100 } }
