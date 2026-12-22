@@ -61,6 +61,7 @@ until the next release.
 - Token counts of bundled models use Kiro's real context window, also when OpenCode or your
   config sets a lower limit.
 - Logins and logouts are noticed again after OpenCode's event stream was interrupted.
+- The TUI shows Kiro credits again on OpenCode 2.1.0 and later.
 
 ## [0.5.2] - 2026-10-16
 
