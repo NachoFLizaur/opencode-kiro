@@ -137,17 +137,6 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
 }
 
-/** Missing SDK status APIs preserve legacy catalogue behavior. */
-export async function supportsEngineStatus(): Promise<boolean> {
-  try {
-    const sdk = await import("kiro-acp-ai-provider")
-    return "ACPClient" in sdk && typeof sdk.ACPClient === "function" &&
-      typeof (sdk.ACPClient.prototype as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
-  } catch {
-    return false
-  }
-}
-
 const PROBE_STOP_MS = 10_000
 const PROBE_POLL_MS = 25
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))

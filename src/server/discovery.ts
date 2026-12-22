@@ -15,7 +15,7 @@ import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
-import { createEngineProbe, hasEngineStatus, supportsEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
+import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import type { StartupState } from "./startup.js"
@@ -72,7 +72,6 @@ export interface DiscoveryState {
   reportEngine?: (status: EngineStatus) => void
   startup?: (state: StartupState) => void
   connectionKey?: string
-  routeBeforeDiscovery?: boolean
   engineProbe?: EngineProbe
   disposed?: boolean
   snapshot: readonly ModelWithEfforts[] | undefined
@@ -464,7 +463,6 @@ export async function registerDiscovery(
     reportEngine,
     startup,
     engineProbe,
-    routeBeforeDiscovery: await supportsEngineStatus(),
     snapshot: undefined,
     generation: 0,
     inflight: undefined,
