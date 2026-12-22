@@ -38,9 +38,14 @@ test("a completed call or unknown id cannot interrupt an unrelated running sessi
   const h = await harness()
   await h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })
   await h.hooks.get("execute.after")!({ id: "call-a", sessionID: "parent" })
+  await h.hooks.get("execute.before")!({ id: "call-b", sessionID: "other" })
   h.resources.toolCancelled!("call-a")
   h.resources.toolCancelled!("unknown")
+  await flush()
   expect(h.interrupt).not.toHaveBeenCalled()
+  h.resources.toolCancelled!("call-b")
+  await flush()
+  expect(h.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "other" })
   await h.cleanup()
 })
 
@@ -143,6 +148,15 @@ async function cancellingServer(calls: string[]) {
   }
   return { server, send, cancelTurn, report }
 }
+
+test("a cancellation reported by the SDK interrupts the session that owns the call", async () => {
+  const h = await cancellingServer([])
+  await h.server.startTool("call-a", "parent")
+  await h.server.startTool("call-b", "other")
+  h.report(["call-a"])
+  await flush()
+  expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
+})
 
 const stopped = (sessionID: string) =>
   ({ type: "session.execution.interrupted", created: Date.now(), data: { sessionID, reason: "user" } })
