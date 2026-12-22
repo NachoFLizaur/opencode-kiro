@@ -187,9 +187,11 @@ The reason comes from kiro-cli's own log:
 
 ### Interrupting a turn
 
-A user interrupt cancels the open Kiro turn for that exact session, including a
-subagent session. Other interruption reasons are ignored. This needs an SDK version
-with `cancelTurn` from `kiro-acp-ai-provider`; with older SDKs, nothing happens.
+This needs OpenCode 2.0.21 or later. With an older version the plugin still works, but
+an interrupted turn may keep running in Kiro.
+
+When you interrupt a session, the plugin stops the open Kiro turn of that session,
+including a subagent session. Other sessions keep running.
 
 ### Disabling
 

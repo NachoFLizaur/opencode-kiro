@@ -26,6 +26,11 @@ until the next release.
 | `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
 | `kiro-acp-ai-provider` | `4.0.0` | dependencies (exact; moved from `3.3.2`) |
 
+### Added
+
+- **Interrupting stops Kiro.** Interrupting a session in OpenCode 2.0.21 or later also
+  stops its Kiro turn.
+
 ## [0.5.2] - 2026-10-16
 
 Patch release that moves `kiro-acp-ai-provider` to `3.3.2` and fixes empty console
