@@ -6,8 +6,8 @@
 // by a generation token (stale completions after logout or a newer discovery
 // are discarded) and coalesced (concurrent discover() calls share one in-flight
 // call). `provider.reload()` is only ever called from discovery code paths, never
-// from inside the transform. Discovery fails open: an empty snapshot, duplicate
-// runtime modelIds, or an exception leave the previous provider data untouched.
+// from inside the transform. Duplicate runtime modelIds or an exception leave the
+// previous provider data untouched; an empty list is an answer and removes all models.
 // A probe that fails or exceeds its deadline is reported on stderr and retried
 // with bounded backoff while the connection stays active.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
@@ -18,7 +18,7 @@ import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isMissingCli, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
-import { ACCOUNT_CHANGED, type StartupState } from "./startup.js"
+import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupState } from "./startup.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -212,33 +212,25 @@ function applyProviderSettings(
 }
 
 // discovery operation factory. The returned `discover(reason)`:
-// 1. re-checks `connection.active("kiro")` — not active → cancel any pending
-//    retry, clear snapshot, bump generation (invalidates in-flight
-//    completions), reload
-// 2. coalesces onto an existing in-flight discovery
-// 3. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
-//    DISCOVERY_TIMEOUT_MS
-// 4. validates unique case-sensitive modelIds; duplicates/exceptions → keep
-//    previous snapshot, no reload of partial data (fail open)
-// 5. discards stale completions (`gen !== state.generation`) silently
-// 6. atomically replaces the snapshot, then reloads (outside the transform)
+// 1. reads `connection.active("kiro")`; only the newest of overlapping reads decides
+// 2. not active -> cancel any pending retry, clear the snapshot, bump the generation, fail
+//    waiting requests with the login cause, reload
+// 3. another account -> the same with the account cause, then go on for the new account
+// 4. coalesces onto an existing in-flight discovery
+// 5. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
+//    DISCOVERY_TIMEOUT_MS; stale completions (`gen !== state.generation`) are discarded silently
+// 6. unique case-sensitive modelIds replace the snapshot, then reload; duplicates and exceptions
+//    keep the previous one
 //
-// Retry invariant. A failed or timed-out probe schedules the next attempt
-// after RETRY_BACKOFF_MS[attempt]. The oracle for every attempt is the pair
-// `connection.active("kiro")` + `gen === state.generation`, read immediately
-// before the attempt runs (and re-read after the `connection.active` await).
-// Either check failing ends the chain silently: the plugin keeps working
-// without a runtime inventory and nothing is thrown out of setup or the event
-// consumer. The chain is also ended by backoff exhaustion (after the last
-// step) and by cleanup (timer cleared). A new discover() cancels the pending
-// retry before it starts its own probe, so at most one attempt chain exists
-// per location at any time. Every failure and timeout is reported on stderr
-// with the `[opencode-kiro]` prefix; a stale failure (superseded generation)
-// is not reported because its outcome no longer matters.
+// A failed or timed-out probe schedules the next attempt after RETRY_BACKOFF_MS[attempt]; the
+// attempt goes through the same steps, so a logout or account change found then is handled alike.
+// Login, engine and missing-CLI failures end the chain at once. A new discover() cancels the
+// pending retry before it starts its own probe, so one attempt chain exists per location. Every
+// current failure is reported on stderr with the `[opencode-kiro]` prefix.
 export function createDiscover(
   context: Plugin.Context,
   state: DiscoveryState,
-): (reason: string) => Promise<void> {
+): (reason: string, attempt?: number) => Promise<void> {
   const engineProbe = (state.engineProbe ??= createEngineProbe())
   const connectionKey = (value: unknown): string | undefined => {
     if (typeof value !== "object" || value === null) return undefined
@@ -249,6 +241,17 @@ export function createDiscover(
   }
   const ready = () =>
     state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
+  // Clears the running attempt first: a request that reacts to the failure must not join it.
+  const fail = (error: unknown, missingCli = false) => {
+    state.inflight = undefined
+    cancelRetry(state)
+    state.startup?.({ kind: "failed", error, missingCli })
+  }
+  const reload = async () => {
+    try { await context.provider.reload() } catch (error) {
+      console.error(`${LOG_PREFIX} model reload after an account change failed: ${describeError(error)}`)
+    }
+  }
   // apply one probe result: stale or duplicate-id results leave the previous
   // snapshot untouched. A result for the current generation also makes any
   // pending retry redundant.
@@ -260,8 +263,7 @@ export function createDiscover(
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (gen !== state.generation) return
     if (!active || (expected !== undefined && connectionKey(active) !== expected)) {
-      state.startup?.({ kind: "failed", error: new Error(active ? ACCOUNT_CHANGED : LOGGED_OUT) })
-      return
+      return fail(new Error(active ? ACCOUNT_CHANGED : LOGGED_OUT))
     }
     const uniqueIds = new Set(discovered.map((model) => model.modelId))
     if (uniqueIds.size !== discovered.length) {
@@ -329,7 +331,7 @@ export function createDiscover(
       const missingCli = isMissingCli(describeError(error))
       const terminal = missingCli || isEngineRefusal(describeError(error)) || isNotLoggedInMessage(error)
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
-      if (terminal) state.startup?.({ kind: "failed", error, missingCli })
+      if (terminal) fail(error, missingCli)
       else if (state.snapshot !== undefined || delay === undefined) ready()
       else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
       const next =
@@ -337,7 +339,7 @@ export function createDiscover(
       console.error(
         `${LOG_PREFIX} model discovery failed for ${state.cwd} (attempt ${attempt + 1}/${RETRY_BACKOFF_MS.length + 1}): ${describeError(error)}; ${next}`,
       )
-      if (delay !== undefined) scheduleRetry(gen, attempt + 1, delay)
+      if (delay !== undefined) scheduleRetry(attempt + 1, delay)
     }
   }
 
@@ -354,61 +356,68 @@ export function createDiscover(
     return run
   }
 
-  function scheduleRetry(gen: number, attempt: number, delay: number): void {
+  function scheduleRetry(attempt: number, delay: number): void {
     cancelRetry(state)
     state.retryTimer = setTimeout(() => {
       state.retryTimer = undefined
-      void retry(gen, attempt).catch(() => {})
+      void discover("retry", attempt)
     }, delay)
   }
 
-  // one retry tick: both oracle reads happen here, the second one after the
-  // `connection.active` await so a logout or a newer discovery that landed
-  // during the await still ends the chain
-  async function retry(gen: number, attempt: number): Promise<void> {
-    if (gen !== state.generation) return
-    const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
-    if (!active || gen !== state.generation) return
-    await start(attempt)
+  // Connection reads can overlap and resolve out of order. Only the newest one decides; the
+  // callers of older ones settle with it.
+  let reads = 0
+  let newest: Promise<void> = Promise.resolve()
+
+  function discover(_reason: string, attempt = 0): Promise<void> {
+    return (newest = decide(++reads, attempt))
   }
 
-  return async function discover(_reason: string): Promise<void> {
-    const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
+  async function decide(read: number, attempt: number): Promise<void> {
+    const gen = state.generation
+    let active: unknown
+    try {
+      active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
+    } catch (error) {
+      if (read !== reads) return newest
+      // a running or scheduled attempt still settles the waiting requests
+      if (state.inflight !== undefined || state.retryTimer !== undefined) return
+      return fail(new Error(`${STARTUP_CHECK_FAILED} ${describeError(error)}`, { cause: error }))
+    }
+    if (read !== reads) return newest
+    if (gen !== state.generation) return // disposed during the read
+
     if (!active) {
-      state.startup?.({ kind: "failed", error: new Error(LOGGED_OUT) })
       clearDiscoveryTimers(state)
       state.generation += 1
-      state.inflight = undefined
+      const announced = state.snapshot !== undefined || state.connectionKey !== undefined || state.inflight !== undefined
       state.snapshot = undefined
       state.connectionKey = undefined
-      await context.provider.reload()
+      fail(new Error(LOGGED_OUT))
+      if (announced) await reload()
       return
     }
 
     const key = connectionKey(active)
     if (state.connectionKey !== undefined && key !== state.connectionKey) {
-      state.startup?.({ kind: "failed", error: new Error(ACCOUNT_CHANGED) })
-      state.generation += 1
       clearDiscoveryTimers(state)
-      state.inflight = undefined
+      state.generation += 1
       state.snapshot = undefined
+      attempt = 0
+      fail(new Error(ACCOUNT_CHANGED))
       // Withdraw the old account's models now; the new list may take a minute or never arrive.
-      void context.provider.reload().catch((error) => {
-        console.error(`${LOG_PREFIX} model reload after an account change failed: ${describeError(error)}`)
-      })
+      void reload()
     }
     state.connectionKey = key
 
-    if (state.inflight !== undefined) {
-      if (state.snapshot === undefined) state.startup?.({ kind: "pending" })
-      else ready()
-      return state.inflight
-    }
+    if (state.inflight !== undefined) return state.inflight
 
     // a fresh chain supersedes any pending retry of the previous one
     cancelRetry(state)
-    return start(0)
+    return start(attempt)
   }
+
+  return discover
 }
 
 // Credential-event filter covering both host generations. Older hosts emit
@@ -496,10 +505,8 @@ export async function registerDiscovery(
   // `discover: false` gates only this setup-time kick-off — the event-driven
   // path (listenToHostEvents → discover) stays live so a user who logs in later
   // still gets models.
-  if (options.discover && (await context.integration.connection.active(KIRO_INTEGRATION_ID))) {
-    void discover("setup").catch(() => {})
-  } else if (!options.discover) startup?.({ kind: "ready" })
-  else startup?.({ kind: "failed", error: new Error(LOGGED_OUT) })
+  if (options.discover) void discover("setup").catch(() => {})
+  else startup?.({ kind: "ready" })
 
   return async () => {
     // final bump: any in-flight discovery completion becomes stale. The bump

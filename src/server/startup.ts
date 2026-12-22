@@ -10,6 +10,7 @@ export type StartupState =
 export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; this message was not sent."
 export const STARTUP_CANCELLED = "Kiro startup was cancelled"
 export const ACCOUNT_CHANGED = "Kiro account changed during startup; retry this message."
+export const STARTUP_CHECK_FAILED = "Kiro startup check failed; this message was not sent:"
 export const MODEL_UNAVAILABLE = "is not available for the connected account after discovery."
 
 const WAIT_MS = 60_000

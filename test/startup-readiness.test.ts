@@ -229,3 +229,83 @@ test("a failing reload after an account switch does not stop the new discovery",
   probes[1].resolve(inventory)
   expect(await pending.promise).toEqual({ ok: "sent" })
 })
+
+function heldReads(server: Awaited<ReturnType<typeof setupServer>>) {
+  const reads: Array<{ resolve(value: unknown): void; reject(error: unknown): void }> = []
+  server.raw.integration.connection.active.mockImplementation(() =>
+    new Promise((resolve, reject) => { reads.push({ resolve, reject }) }))
+  return reads
+}
+
+test("an older connection read cannot undo a newer one", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const pending = track(server, "queued")
+  await flush()
+  const reads = heldReads(server)
+  server.credentialChanged()
+  await flush()
+  server.credentialChanged()
+  await flush()
+  expect(reads).toHaveLength(2)
+  reads[1].resolve(account("current"))
+  await flush()
+  reads[0].resolve(undefined)
+  await flush()
+  expect(pending.result).toBeUndefined()
+  server.raw.integration.connection.active.mockResolvedValue(account("current"))
+  probes[0].resolve(inventory)
+  expect(await pending.promise).toEqual({ ok: "sent" })
+  expect(listModels).toHaveBeenCalledOnce()
+})
+
+test("a login during setup is not overwritten by setup's older read", async () => {
+  let reads = 0
+  const server = await setupServer({}, "/project", undefined, async (credentialChanged: () => void) => {
+    if (++reads > 1) return account("current")
+    credentialChanged()
+    await flush()
+    return undefined
+  })
+  await flush()
+  await flush()
+  const pending = track(server, "after login")
+  await flush()
+  expect(pending.result).toBeUndefined()
+  probes[0].resolve(inventory)
+  expect(await pending.promise).toEqual({ ok: "sent" })
+})
+
+test("a failed connection read during setup fails messages instead of leaving them waiting", async () => {
+  const server = await setupServer({}, "/project", undefined, async () => { throw new Error("database is locked") })
+  const result = await send(server, "unreadable")
+  expect(String((result as { error: unknown }).error)).toContain("Kiro startup check failed; this message was not sent: database is locked")
+  expect(calls).toEqual([])
+})
+
+test("a logout found by a scheduled attempt fails later messages at once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  const pending = track(server, "queued")
+  await flush()
+  probes[0].reject(new Error("temporary discovery failure"))
+  await flush()
+  server.raw.integration.connection.active.mockResolvedValue(undefined)
+  await vi.advanceTimersByTimeAsync(5_000)
+  await flush()
+  expect(String((pending.result as { error: unknown }).error)).toContain("Not logged in")
+  expect(probes).toHaveLength(1)
+  expect(calls).toEqual([])
+})
+
+test("a connection read that outlives disposal starts no discovery", async () => {
+  const server = await setupServer({}, "/project", undefined, account("current"))
+  probes[0].resolve(inventory)
+  await flush()
+  const reads = heldReads(server)
+  server.credentialChanged()
+  await flush()
+  await server.cleanup()
+  reads[0].resolve(account("current"))
+  await flush()
+  expect(probes).toHaveLength(1)
+})

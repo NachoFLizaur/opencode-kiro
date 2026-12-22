@@ -18,7 +18,9 @@
 // The SDK import stays lazy so dist/server.js loads under plain Node without
 // touching kiro-acp-ai-provider at module import time.
 import type { Plugin } from "@opencode/plugin"
-import { ACCOUNT_CHANGED, MODEL_UNAVAILABLE, STARTUP_CANCELLED, STARTUP_TIMEOUT } from "./startup.js"
+import {
+  ACCOUNT_CHANGED, MODEL_UNAVAILABLE, STARTUP_CANCELLED, STARTUP_CHECK_FAILED, STARTUP_TIMEOUT,
+} from "./startup.js"
 
 const LOG_PREFIX = "[opencode-kiro]"
 
@@ -51,7 +53,8 @@ export function isMissingCli(message: string): boolean {
 }
 
 function isStartupRefusal(message: string): boolean {
-  return message.startsWith(STARTUP_TIMEOUT) || message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
+  return message.startsWith(STARTUP_TIMEOUT) || message.startsWith(STARTUP_CHECK_FAILED) ||
+    message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
     (message.startsWith('Kiro model "') && message.endsWith(MODEL_UNAVAILABLE))
 }
 

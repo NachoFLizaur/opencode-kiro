@@ -6,6 +6,7 @@ test.each([
   'Kiro model "grok-4.7" is not available for the connected account after discovery.',
   "Kiro account changed during startup; retry this message.",
   "Kiro startup was cancelled",
+  "Kiro startup check failed; this message was not sent: database is locked",
 ])("a settled local startup refusal is not replayed by host retries: %s", async (message) => {
   const guard = createRetryGuard({ loadMatcher: async () => () => false })
   const input: RetryInput = { error: { type: "unknown", message }, decision: { retry: true, delay: 100 } }

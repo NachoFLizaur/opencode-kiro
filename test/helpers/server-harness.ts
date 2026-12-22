@@ -111,7 +111,10 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
   const interrupt = vi.fn(async (_input: { sessionID: string }) => ({ interrupted: true }))
   let transform: ((editor: ProviderEditor) => void) | undefined
   const dispose = async () => {}
-  const active = vi.fn(async () => connection)
+  const credentialChanged = (integrationID = "kiro") => {
+    for (const stream of streams) stream.push({ type: "credential.updated", data: { integrationID } })
+  }
+  const active = vi.fn(async (): Promise<unknown> => typeof connection === "function" ? connection(credentialChanged) : connection)
   const reload = vi.fn(async () => {})
   const raw = {
     options,
@@ -183,8 +186,6 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       await hook(event)
       return event.language
     },
-    credentialChanged(integrationID = "kiro") {
-      for (const stream of streams) stream.push({ type: "credential.updated", data: { integrationID } })
-    },
+    credentialChanged,
   }
 }
