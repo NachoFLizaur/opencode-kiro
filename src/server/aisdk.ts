@@ -19,7 +19,7 @@ import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } 
 import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
-import { observeEngineModel, type EngineStatus } from "./engine.js"
+import { observeEngineModel, type EngineReporter } from "./engine.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -171,7 +171,7 @@ export async function registerAisdkHook(
   context: Plugin.Context,
   resources: AisdkResources,
   options: KiroPluginOptions,
-  reportEngine: (status: EngineStatus | undefined) => void = () => {},
+  engine?: Pick<EngineReporter, "observe">,
   modelAvailable: (id: string) => boolean = () => true,
   startup?: { wrap<T>(model: T, id: string): T },
 ): Promise<() => Promise<void>> {
@@ -189,8 +189,8 @@ export async function registerAisdkHook(
       // event.options and injects `fetch`; only the allowlisted subset plus
       // the constant clientInfo may configure a provider, and the key derives
       // from that same merged object.
-      const { engine, agent, ...sanitized } = sanitizeSettings(event.options)
-      if (!warned && ((engine ?? options.engine) !== options.engine || (agent ?? options.agent) !== options.agent)) {
+      const { engine: otherEngine = options.engine, agent = options.agent, ...sanitized } = sanitizeSettings(event.options)
+      if (!warned && (otherEngine !== options.engine || agent !== options.agent)) {
         warned = true
         console.error("[opencode-kiro] ignoring engine/agent from provider or model settings; set them in the plugin options")
       }
@@ -255,7 +255,7 @@ export async function registerAisdkHook(
             ...(contextWindow === undefined ? {} : { contextWindow }),
           }
         const provider = event.sdk as KiroACPProvider
-        event.language = observeEngineModel(provider.languageModel(id, overrides), provider, reportEngine, () => {
+        event.language = observeEngineModel(provider.languageModel(id, overrides), provider, (status) => engine?.observe(provider, status), () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
         })

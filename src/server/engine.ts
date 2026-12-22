@@ -9,18 +9,32 @@ export interface EngineStatus {
   fallbackReason?: string
 }
 
+export type EngineReporter = ReturnType<typeof createEngineReporter>
+
 /** Report changes through logs/RPC, never provider reloads; disposal disables notices. */
 export function createEngineReporter(context: Plugin.Context) {
   let current: EngineStatus | undefined
+  let source: KiroACPProvider | undefined
   let disposed = false
   let emit: ((status: EngineStatus) => Promise<void>) | undefined
+  /** Forget a status whose provider process has since stopped. */
+  const read = () => {
+    if (source && !readEngineStatus(source)) source = current = undefined
+    return current
+  }
+  const publish = (status: EngineStatus) => {
+    if (JSON.stringify(status) === JSON.stringify(current)) return
+    current = status
+    console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
+    void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
+  }
   return {
-    read: () => current,
+    read,
     dispose: () => { disposed = true; emit = undefined },
     async register(): Promise<() => Promise<void>> {
       if (typeof context.rpc?.register !== "function") return async () => {}
       try {
-        const registration = await context.rpc.register(ENGINE_RPC, { status: async () => current ?? null })
+        const registration = await context.rpc.register(ENGINE_RPC, { status: async () => read() ?? null })
         if (!disposed) emit = (status) => registration.events.emit("changed", { ...status })
         return async () => { emit = undefined; await registration.dispose() }
       } catch (error) {
@@ -28,11 +42,17 @@ export function createEngineReporter(context: Plugin.Context) {
         return async () => {}
       }
     },
+    /** A probe says which engine would start; a running provider knows better. */
     report(status: EngineStatus | undefined) {
-      if (disposed || !status || JSON.stringify(status) === JSON.stringify(current)) return
-      current = status
-      console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
-      void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
+      if (disposed || !status) return
+      read()
+      if (!source) publish(status)
+    },
+    observe(provider: KiroACPProvider, status: EngineStatus | undefined) {
+      if (disposed) return
+      if (!status) { read(); return }
+      source = provider
+      publish(status)
     },
   }
 }
