@@ -94,7 +94,7 @@ const plugin: Plugin.Plugin = {
     // d.ts; the runtime typeof checks in resolveOptions are the real guard
     const options = resolveOptions((context.options ?? {}) as Record<string, unknown>)
     const state = createServerState()
-    const engine = createEngineReporter(context)
+    const engine = createEngineReporter(context, options)
     const startupNotice = createStartupReporter(context)
     const turns = createHostTurns()
     const startup = createStartupQueue(startupNotice.report, turns)

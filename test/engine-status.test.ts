@@ -8,11 +8,12 @@ const probes: Array<{ stop: ReturnType<typeof vi.fn>; options: unknown }> = []
 let probed: Record<string, unknown>
 
 vi.mock("kiro-acp-ai-provider", () => ({
-  ACPClient: function (options: unknown) {
-    const probe = { options, start: async () => {}, stop: vi.fn(async () => {}), isRunning: () => true,
-      getEngineStatus: () => probed }
-    probes.push(probe)
-    return probe
+  ACPClient: class {
+    stop = vi.fn(async () => {})
+    constructor(readonly options: unknown) { probes.push(this) }
+    async start() {}
+    isRunning() { return true }
+    getEngineStatus() { return probed }
   },
   createKiroAcp: vi.fn(), listModels: vi.fn(),
 }))
@@ -76,4 +77,41 @@ test("discovery reports cannot replace the status of a running provider", async 
   server.credentialChanged()
   await flush()
   expect(await status()).toEqual(v3)
+})
+
+const explicit = { engine: "v3", selection: "explicit", ready: true }
+
+test("an explicit engine is reported after its models were listed, not before", async () => {
+  let listed!: (models: []) => void
+  vi.mocked(listModels).mockReturnValue(new Promise((resolve) => { listed = resolve }))
+  const { status } = await setup({ engine: "v3" })
+  expect(await status()).toBeNull()
+  listed([])
+  await flush()
+  expect(await status()).toEqual(explicit)
+  expect(probes).toEqual([])
+})
+
+test("an explicit engine is not reported after a failed listing", async () => {
+  vi.mocked(listModels).mockRejectedValue(new Error("Kiro v3 unavailable: unsupported flag"))
+  const { status } = await setup({ engine: "v3" })
+  expect(await status()).toBeNull()
+})
+
+test("an explicit engine is reported after a successful call without tools", async () => {
+  const { call, status } = await setup({ engine: "v3", discover: false })
+  fail = new Error("not logged in")
+  await expect(call()).rejects.toBe(fail)
+  expect(await status()).toBeNull()
+  fail = undefined
+  await call()
+  expect(await status()).toEqual(explicit)
+  expect(probes).toEqual([])
+})
+
+test("an SDK without engine status claims no engine", async () => {
+  client = {}
+  const { call, status } = await setup({ engine: "v3", discover: false })
+  await call()
+  expect(await status()).toBeNull()
 })

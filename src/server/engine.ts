@@ -12,7 +12,7 @@ export interface EngineStatus {
 export type EngineReporter = ReturnType<typeof createEngineReporter>
 
 /** Report changes through logs/RPC, never provider reloads; disposal disables notices. */
-export function createEngineReporter(context: Plugin.Context) {
+export function createEngineReporter(context: Plugin.Context, options: { engine?: "v2" | "v3" } = {}) {
   let current: EngineStatus | undefined
   let source: KiroACPProvider | undefined
   let disposed = false
@@ -54,6 +54,11 @@ export function createEngineReporter(context: Plugin.Context) {
       source = provider
       publish(status)
     },
+    /** Calls without tools run on a client the provider does not expose, so its own status may stay unknown. */
+    succeeded(provider: KiroACPProvider) {
+      if (disposed || read() || !hasEngineStatus(provider.getClient?.())) return
+      if (options.engine) publish({ engine: options.engine, selection: "explicit", ready: true })
+    },
   }
 }
 
@@ -62,7 +67,8 @@ export function observeEngineModel<T>(
   model: T,
   provider: KiroACPProvider,
   report: (status: EngineStatus | undefined) => void,
-  beforeRequest?: () => void
+  beforeRequest?: () => void,
+  onSuccess?: () => void,
 ): T {
   if (typeof model !== "object" || model === null) return model
   const methods = model as Record<string, unknown>
@@ -73,9 +79,16 @@ export function observeEngineModel<T>(
       if ((key === "doStream" || key === "doGenerate") && typeof value === "function") {
         return async (...args: unknown[]) => {
           beforeRequest?.()
-          try { return await Reflect.apply(value, target, args) }
-          finally {
-            try { report(readEngineStatus(provider)) } catch {}
+          let succeeded = false
+          try {
+            const result = await Reflect.apply(value, target, args)
+            succeeded = true
+            return result
+          } finally {
+            try {
+              report(readEngineStatus(provider))
+              if (succeeded) onSuccess?.()
+            } catch {}
           }
         }
       }
@@ -84,11 +97,16 @@ export function observeEngineModel<T>(
   })
 }
 
+/** Older SDKs have no engine status and ignore the engine option. */
+export function hasEngineStatus(client: unknown): boolean {
+  return typeof (client as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
+}
+
 /** Only ready, validated SDK status may become an active-engine claim. */
 export function readEngineStatus(provider: KiroACPProvider): EngineStatus | undefined {
   if (typeof provider.getClient !== "function") return undefined
-  const client = provider.getClient() as { getEngineStatus?: () => unknown }
-  if (typeof client?.getEngineStatus !== "function") return undefined
+  const client = provider.getClient()
+  if (!hasEngineStatus(client)) return undefined
   const status = client.getEngineStatus() as Partial<EngineStatus> | undefined
   if (status?.ready !== true || (status.engine !== "v2" && status.engine !== "v3") ||
     (status.selection !== "default" && status.selection !== "explicit")) return undefined
@@ -139,7 +157,7 @@ export function createEngineProbe() {
       if (!("ACPClient" in sdk)) return undefined
       // The SDK's own model listing uses this agent, so probing adds no other workspace access.
       const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
-      if (typeof client.getEngineStatus !== "function") return undefined
+      if (!hasEngineStatus(client)) return undefined
       const started = client.start()
       const finished = stopAfterStart(client, started, signal)
       stopped = Promise.allSettled([stopped, finished])

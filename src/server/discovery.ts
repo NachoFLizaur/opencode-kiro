@@ -15,7 +15,7 @@ import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
-import { createEngineProbe, supportsEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
+import { createEngineProbe, hasEngineStatus, supportsEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import type { StartupState } from "./startup.js"
@@ -305,17 +305,22 @@ export function createDiscover(
   async function runDiscovery(gen: number, attempt: number): Promise<void> {
     if (state.disposed) return
     try {
-      const { listModels } = await import("kiro-acp-ai-provider")
+      const sdk = await import("kiro-acp-ai-provider")
       const probe = (async () => {
         const resolved = state.options.engine === undefined ? await engineProbe.run({ cwd: state.cwd }) : undefined
         if (gen !== state.generation) throw new Error("Kiro discovery was superseded")
         if (resolved) state.reportEngine?.(resolved)
-        const engine = state.options.engine ?? resolved?.engine
+        const selected = state.options.engine
+        const engine = selected ?? resolved?.engine
         const options = {
           cwd: state.cwd,
           ...(engine === undefined ? {} : { engine }),
         } satisfies ListModelsOptions
-        return listModels(options)
+        const models = await sdk.listModels(options)
+        if (selected && gen === state.generation && "ACPClient" in sdk && hasEngineStatus(sdk.ACPClient.prototype)) {
+          state.reportEngine?.({ engine: selected, selection: "explicit", ready: true })
+        }
+        return models
       })()
       const discovered = await Promise.race([probe, probeDeadline(gen, probe)])
       await publish(gen, discovered)

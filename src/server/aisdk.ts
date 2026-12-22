@@ -171,7 +171,7 @@ export async function registerAisdkHook(
   context: Plugin.Context,
   resources: AisdkResources,
   options: KiroPluginOptions,
-  engine?: Pick<EngineReporter, "observe">,
+  engine?: Pick<EngineReporter, "observe" | "succeeded">,
   modelAvailable: (id: string) => boolean = () => true,
   startup?: { wrap<T>(model: T, id: string): T },
 ): Promise<() => Promise<void>> {
@@ -258,7 +258,7 @@ export async function registerAisdkHook(
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, (status) => engine?.observe(provider, status), () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
-        })
+        }, () => engine?.succeeded(provider))
         if (startup) event.language = startup.wrap(event.language, id)
       },
       { providerID: KIRO_PROVIDER_ID },
