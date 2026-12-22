@@ -133,20 +133,23 @@ async function cancellingServer(calls: string[]) {
         abortSignal.addEventListener("abort", () => report())
         return { stream: new ReadableStream({ cancel: () => report() }) }
       },
+      doGenerate: async () => ({ content: [] }),
     }),
     shutdown: async () => {},
   } as unknown as KiroACPProvider)
   const server = await setupServer({ discover: false })
   const language = await server.language(await server.sdk({}), undefined) as {
     doStream(options: object): Promise<{ stream: ReadableStream }>
+    doGenerate(options: object): Promise<unknown>
   }
+  const generate = (sessionID: string) => language.doGenerate({ headers: { "x-opencode-session-id": sessionID } })
   async function send(sessionID: string) {
     const reader = (await language.doStream({ headers: { "x-opencode-session-id": sessionID } })).stream.getReader()
     void reader.read()
     await flush()
     return reader
   }
-  return { server, send, cancelTurn, report }
+  return { server, send, generate, cancelTurn, report }
 }
 
 test("a cancellation reported by the SDK interrupts the session that owns the call", async () => {
@@ -212,7 +215,7 @@ test("a call refused before it ran is forgotten once the host reports it failed"
   await expect(h.server.startTool("call-a", "parent")).resolves.toBeUndefined()
 })
 
-test("an interrupt handled late spares the request and call that came after it", async () => {
+test.each(["send", "generate"] as const)("a late interrupt spares the request and call after it (%s)", async (request) => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
   const h = await cancellingServer([])
   await h.send("parent")
@@ -220,7 +223,7 @@ test("an interrupt handled late spares the request and call that came after it",
   vi.setSystemTime(2_000)
   const late = stopped("parent")
   vi.setSystemTime(3_000)
-  await h.send("parent")
+  await h[request]("parent")
   await h.server.startTool("new", "parent")
   h.server.push(late)
   await flush()
