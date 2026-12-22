@@ -228,14 +228,10 @@ function accountRefusal(active: unknown, expected: string | undefined): Error | 
 const checkFailed = (error: unknown) =>
   new Error(`${STARTUP_CHECK_FAILED} ${describeError(error)}`, { cause: error })
 
-async function verifyAccount(context: Plugin.Context, state: DiscoveryState): Promise<void> {
-  let expected: string | undefined
+async function verifyAccount(context: Plugin.Context, expected: string | undefined): Promise<void> {
   let active: unknown
-  do {
-    expected = state.connectionKey
-    try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) }
-    catch (error) { throw checkFailed(error) }
-  } while (expected !== state.connectionKey) // discovery moved to another account meanwhile
+  try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) }
+  catch (error) { throw checkFailed(error) }
   const refusal = accountRefusal(active, expected)
   if (refusal) throw refusal
 }
@@ -244,7 +240,8 @@ async function verifyAccount(context: Plugin.Context, state: DiscoveryState): Pr
 // 1. reads `connection.active("kiro")`; only the newest of overlapping reads decides
 // 2. not active -> cancel any pending retry, clear the snapshot, bump the generation, fail
 //    waiting requests with the login cause, reload
-// 3. another account -> the same with the account cause, then go on for the new account
+// 3. another account -> the same without failing anyone: the queue refuses the messages bound to
+//    the old account, then go on for the new one
 // 4. coalesces onto an existing in-flight discovery
 // 5. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
 //    DISCOVERY_TIMEOUT_MS; stale completions (`gen !== state.generation`) are discarded silently
@@ -262,8 +259,9 @@ export function createDiscover(
   state: DiscoveryState,
 ): (reason: string, attempt?: number) => Promise<void> {
   const engineProbe = (state.engineProbe ??= createEngineProbe())
-  const ready = () =>
-    state.startup?.({ kind: "ready", ...(state.snapshot === undefined ? {} : { models: state.snapshot }) })
+  const ready = () => state.startup?.({ kind: "ready", account: state.connectionKey, models: state.snapshot })
+  const pending = (nonFinalFailure = false) =>
+    state.startup?.({ kind: "pending", account: state.connectionKey, nonFinalFailure })
   // Drops the running attempt first, so no later request joins it.
   const fail = (error: unknown, missingCli = false) => {
     state.inflight = undefined
@@ -299,7 +297,7 @@ export function createDiscover(
     cancelRetry(state)
     state.snapshot = discovered
     await context.provider.reload()
-    if (gen === state.generation) state.startup?.({ kind: "ready", models: discovered })
+    if (gen === state.generation) ready()
   }
 
   // rejects once the probe deadline passes. The SDK promise cannot be
@@ -354,7 +352,7 @@ export function createDiscover(
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
       if (terminal) fail(error, missingCli)
       else if (state.snapshot !== undefined || delay === undefined) ready()
-      else state.startup?.({ kind: "pending", nonFinalFailure: !(error instanceof DiscoveryDeadlineError) })
+      else pending(!(error instanceof DiscoveryDeadlineError))
       const restart = terminal ? "message or credential change" : "credential change"
       const next = delay === undefined ? `giving up until the next ${restart}` : `retrying in ${delay / 1000}s`
       console.error(
@@ -366,10 +364,9 @@ export function createDiscover(
 
   // start one probe under a fresh generation and track it as the in-flight
   // discovery other callers coalesce onto
-  function start(attempt: number, forRequest: boolean): Promise<void> {
+  function start(attempt: number): Promise<void> {
     const gen = ++state.generation
-    if (forRequest || state.snapshot === undefined) state.startup?.({ kind: "pending" })
-    else ready()
+    if (state.snapshot === undefined) pending()
     const run = runDiscovery(gen, attempt).finally(() => {
       if (state.inflight === run) state.inflight = undefined
     })
@@ -390,11 +387,11 @@ export function createDiscover(
   let reads = 0
   let newest: Promise<void> = Promise.resolve()
 
-  function discover(reason: string, attempt = 0): Promise<void> {
-    return (newest = decide(++reads, attempt, reason === "request"))
+  function discover(_reason: string, attempt = 0): Promise<void> {
+    return (newest = decide(++reads, attempt))
   }
 
-  async function decide(read: number, attempt: number, forRequest: boolean): Promise<void> {
+  async function decide(read: number, attempt: number): Promise<void> {
     const gen = state.generation
     let active: unknown
     try {
@@ -426,8 +423,6 @@ export function createDiscover(
       state.snapshot = undefined
       state.inflight = undefined
       attempt = 0
-      // Messages that started this discovery were never bound to the old account.
-      if (!forRequest) fail(new Error(ACCOUNT_CHANGED))
       // Withdraw the old account's models now; the new list may take a minute or never arrive.
       void reload()
     }
@@ -437,7 +432,7 @@ export function createDiscover(
 
     // a fresh chain supersedes any pending retry of the previous one
     cancelRetry(state)
-    return start(attempt, forRequest)
+    return start(attempt)
   }
 
   return discover
@@ -507,7 +502,7 @@ export async function registerDiscovery(
   resources.state = state
 
   const discover = createDiscover(context, state)
-  resources.startupSource = { recover: () => discover("request"), verifyAccount: () => verifyAccount(context, state) }
+  resources.startupSource = { recover: () => discover("request"), verifyAccount: (key) => verifyAccount(context, key) }
 
   const registration = await context.provider.transform((editor) =>
     applyProviderSnapshot(editor, state),

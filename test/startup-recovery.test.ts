@@ -1,6 +1,7 @@
 import { createKiroAcp, listModels, type KiroACPProvider, type ModelWithEfforts } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
 import { createRetryGuard, type RetryInput } from "../src/server/retry"
+import { createStartupQueue } from "../src/server/startup"
 import { flush, providerEditor, setupServer } from "./helpers/server-harness"
 
 vi.mock("kiro-acp-ai-provider", () => ({
@@ -235,4 +236,83 @@ test("a failed start stays idle until a message or credential change arrives", a
   expect(probes).toHaveLength(1)
   expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+const CHANGED = "Kiro account changed during startup; retry this message."
+const ownEnv = { env: { PATH: "/opt/kiro/bin" } }
+
+/** One message of account "old" with its own environment, held in its account check. */
+async function heldCheck() {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  const old = send(server, "old account", ownEnv)
+  await flush()
+  let answer!: (value: unknown) => void
+  server.raw.integration.connection.active.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+  probes[0].reject(new Error(MISSING_CLI))
+  await flush()
+  return { server, old, answer }
+}
+
+test.each(["old", "new"])("a waiting message is not sent on the account another message's discovery found (check answers %s)", async (seen) => {
+  const { server, old, answer } = await heldCheck()
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  const next = send(server, "new account")
+  await flush()
+  expect(probes).toHaveLength(2)
+  answer(account(seen))
+  await flush()
+  probes[1].resolve(inventory)
+  expect(await next).toBe("answered")
+  expect(String(await old)).toContain(CHANGED)
+  expect(calls).toEqual(["new account"])
+})
+
+test("a refused account check leaves the message that is starting a new discovery alone", async () => {
+  const { server, old, answer } = await heldCheck()
+  let found!: (value: unknown) => void
+  server.raw.integration.connection.active.mockReturnValueOnce(new Promise((resolve) => { found = resolve }))
+    .mockResolvedValue(account("new"))
+  const next = send(server, "new account")
+  await flush()
+  answer(account("new"))
+  expect(String(await old)).toContain(CHANGED)
+  found(account("new"))
+  await flush()
+  probes[1].resolve(inventory)
+  expect(await next).toBe("answered")
+  expect(calls).toEqual(["new account"])
+})
+
+test("a waiting message is still sent when another message's discovery confirms its account", async () => {
+  const { server, old, answer } = await heldCheck()
+  const next = send(server, "next")
+  await flush()
+  answer(account("old"))
+  await flush()
+  expect(calls).toEqual([])
+  probes[1].resolve(inventory)
+  expect(await Promise.all([old, next])).toEqual(["answered", "answered"])
+  expect(calls).toEqual(["old account", "next"])
+})
+
+test("messages bound to two accounts are released together only for the confirmed one", async () => {
+  const sent: string[] = []
+  const checks: Array<{ key: unknown; pass(): void }> = []
+  const queue = createStartupQueue(undefined, undefined, () => ({
+    recover: async () => {},
+    verifyAccount: (key) => new Promise<void>((pass) => { checks.push({ key, pass }) }),
+  }))
+  const model = { doGenerate: async ({ prompt }: { prompt: string }) => { sent.push(prompt); return prompt } }
+  const queued = (prompt: string, own = false) => queue.wrap(model, "model-a", own).doGenerate({ prompt }).catch((error: Error) => error.message)
+  queue.update({ kind: "pending", account: "a" })
+  const first = queued("bound to a", true)
+  queue.update({ kind: "failed", error: new Error(MISSING_CLI), missingCli: true })
+  const second = queued("bound to b")
+  queue.update({ kind: "ready", models: [{ modelId: "model-a" }], account: "b" })
+  await flush()
+  expect(checks.map(({ key }) => key)).toEqual(["a", "b"])
+  for (const { pass } of checks) pass()
+  expect(await Promise.all([first, second])).toEqual([CHANGED, "bound to b"])
+  expect(sent).toEqual(["bound to b"])
+  queue.dispose()
 })

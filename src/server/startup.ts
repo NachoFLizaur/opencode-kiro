@@ -2,8 +2,8 @@ import type { KiroACPProvider } from "kiro-acp-ai-provider"
 import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 
 export type StartupState =
-  { kind: "pending"; nonFinalFailure?: boolean } |
-  { kind: "ready"; models?: readonly { modelId: string }[] } |
+  { kind: "pending"; account?: string; nonFinalFailure?: boolean } |
+  { kind: "ready"; account?: string; models?: readonly { modelId: string }[] } |
   { kind: "failed"; error: unknown; missingCli?: boolean }
 
 /** Refusal texts shared with the retry guard, which must recognize every one of them. */
@@ -23,10 +23,12 @@ type Language = ReturnType<KiroACPProvider["languageModel"]>
 export interface StartupSource {
   /** Starts one discovery for a request that arrived after a final failure. */
   recover(): Promise<void>
-  /** Rejects when the account that waiting requests were queued for is no longer the active one. */
-  verifyAccount(): Promise<void>
+  /** Rejects when this account is no longer the active one. */
+  verifyAccount(key: string | undefined): Promise<void>
 }
-type Waiter = { resume(): Promise<void>; reject(error: unknown): void }
+/** Shared by the requests queued for one account; without a key until discovery confirms it. */
+type Account = { key?: string }
+type Waiter = { account: Account; resume(): Promise<void>; reject(error: unknown): void }
 
 /** Holds requests until discovery answers. A final failure refuses all of them, and the next request
  * starts discovery again. At the deadline a request is sent only if discovery had failed temporarily. */
@@ -36,6 +38,7 @@ export function createStartupQueue(
   source: () => StartupSource | undefined = () => undefined,
 ) {
   let state: StartupState = { kind: "pending" }
+  let account: Account = {}
   let nonFinalAnswer = false
   let disposed = false
   let visible = false
@@ -49,12 +52,16 @@ export function createStartupQueue(
     if (visible) { visible = false; notify(false) }
   }
 
-  // One check serves all requests released together, which keeps their order.
-  let verifying: Promise<void> | undefined
-  const verify = () => verifying ??= Promise.resolve(source()?.verifyAccount()).then(
-    () => { verifying = undefined },
-    (error) => { verifying = undefined; update({ kind: "failed", error }) },
-  )
+  // One check serves all requests of an account released together, which keeps their order.
+  const checks = new Map<string | undefined, Promise<{ error: unknown } | undefined>>()
+  const verify = (key: string | undefined) => {
+    const running = checks.get(key)
+    if (running) return running
+    const check = Promise.resolve(source()?.verifyAccount(key)).then(() => undefined, (error: unknown) => ({ error }))
+      .finally(() => { checks.delete(key) })
+    checks.set(key, check)
+    return check
+  }
 
   /** True when a request may be sent, false while it must wait; throws its refusal. */
   const admits = (id: string, ownEnv: boolean, expired: boolean): boolean => {
@@ -94,6 +101,7 @@ export function createStartupQueue(
       }
       const abort = () => fail(signal?.reason ?? cancelled())
       const waiter: Waiter = {
+        account,
         reject: fail,
         async resume() {
           if (settled) return
@@ -106,9 +114,14 @@ export function createStartupQueue(
                 clearTimeout(timer)
                 timer = setTimeout(() => fail(timeout()), CHECK_MS)
               }
-              await verify()
+              const own = waiter.account.key
+              const refusal = await verify(own)
               checking = false
-              if (settled || !admits(id, ownEnv, expired)) return
+              if (settled) return
+              // The current account is outdated for everyone; an older one only for its own requests.
+              if (refusal && own === account.key) return update({ kind: "failed", error: refusal.error })
+              if (refusal) return fail(refusal.error)
+              if (!admits(id, ownEnv, expired)) return
             }
           } catch (error) { return fail(error) }
           settled = true
@@ -121,6 +134,7 @@ export function createStartupQueue(
       if (current && !disposed && state.kind === "failed" && !(state.missingCli && ownEnv)) {
         // Claimed before the first await, so requests arriving meanwhile join instead of starting another.
         state = { kind: "pending" }
+        waiter.account = account = {}
         void current.recover().catch(() => {})
       }
       waiters.add(waiter)
@@ -148,8 +162,20 @@ export function createStartupQueue(
     })
   }
 
+  function confirm(key: string | undefined) {
+    if (account.key !== undefined && account.key !== key) {
+      account = {}
+      nonFinalAnswer = false
+    }
+    account.key = key
+    for (const waiter of [...waiters]) {
+      if (waiter.account.key !== undefined && waiter.account.key !== key) waiter.reject(new Error(ACCOUNT_CHANGED))
+    }
+  }
+
   function update(next: StartupState) {
     if (disposed) return
+    if (next.kind !== "failed") confirm(next.account)
     if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
     if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false
     state = next
