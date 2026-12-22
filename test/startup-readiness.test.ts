@@ -192,3 +192,40 @@ test("invalidation waits for the active-connection check to confirm logout", asy
   expect(String((pending.result as { error: unknown }).error)).toContain("Kiro startup was cancelled")
   expect(calls).toEqual([])
 })
+
+const account = (id: string) => ({ type: "credential", id, label: id, method: "oauth" })
+
+test("an account switch reloads the models before the new account's list arrives", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  probes[0].resolve([{ modelId: "old-account-model", name: "Old", runtimeEfforts: [] }])
+  await flush()
+  expect(server.reload).toHaveBeenCalledTimes(1)
+  let published: string[] = []
+  server.reload.mockImplementation(async () => {
+    const catalog = providerEditor()
+    server.transform(catalog.editor)
+    published = [...catalog.records.get("kiro")!.models.keys()]
+  })
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  server.credentialChanged()
+  await flush()
+  expect(probes).toHaveLength(2)
+  expect(server.reload).toHaveBeenCalledTimes(2)
+  expect(published).not.toContain("old-account-model")
+  expect(published).toContain("claude-haiku-5.5")
+})
+
+test("a failing reload after an account switch does not stop the new discovery", async () => {
+  const server = await setupServer({}, "/project", undefined, account("old"))
+  probes[0].resolve(inventory)
+  await flush()
+  server.reload.mockRejectedValueOnce(new Error("reload failed"))
+  server.raw.integration.connection.active.mockResolvedValue(account("new"))
+  server.credentialChanged()
+  await flush()
+  expect(probes).toHaveLength(2)
+  const pending = track(server, "new account")
+  await flush()
+  probes[1].resolve(inventory)
+  expect(await pending.promise).toEqual({ ok: "sent" })
+})

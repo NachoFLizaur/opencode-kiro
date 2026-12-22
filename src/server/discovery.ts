@@ -393,6 +393,10 @@ export function createDiscover(
       clearDiscoveryTimers(state)
       state.inflight = undefined
       state.snapshot = undefined
+      // Withdraw the old account's models now; the new list may take a minute or never arrive.
+      void context.provider.reload().catch((error) => {
+        console.error(`${LOG_PREFIX} model reload after an account change failed: ${describeError(error)}`)
+      })
     }
     state.connectionKey = key
 
