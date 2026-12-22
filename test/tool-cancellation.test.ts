@@ -132,8 +132,16 @@ async function cancellingServer(calls: string[]) {
     shutdown: async () => {},
   } as unknown as KiroACPProvider)
   const server = await setupServer({ discover: false })
-  const sdk = await server.sdk({})
-  return { server, sdk, cancelTurn, report }
+  const language = await server.language(await server.sdk({}), undefined) as {
+    doStream(options: object): Promise<{ stream: ReadableStream }>
+  }
+  async function send(sessionID: string) {
+    const reader = (await language.doStream({ headers: { "x-opencode-session-id": sessionID } })).stream.getReader()
+    void reader.read()
+    await flush()
+    return reader
+  }
+  return { server, send, cancelTurn, report }
 }
 
 const stopped = (sessionID: string) =>
@@ -152,12 +160,7 @@ test("a user interrupt is not repeated by the cancellations it causes", async ()
 
 test("a host that stops reading a reply is not interrupted by the cancellations it causes", async () => {
   const h = await cancellingServer(["running"])
-  const language = await h.server.language(h.sdk, undefined) as {
-    doStream(options: object): Promise<{ stream: ReadableStream }>
-  }
-  const reader = (await language.doStream({})).stream.getReader()
-  void reader.read()
-  await flush()
+  const reader = await h.send("parent")
   await h.server.startTool("running", "parent")
   await reader.cancel()
   await flush()
@@ -193,4 +196,52 @@ test("a call refused before it ran is forgotten once the host reports it failed"
   h.server.push({ type: "session.tool.failed", created: Date.now(), data: { id: "call-a", sessionID: "parent" } })
   await flush()
   await expect(h.server.startTool("call-a", "parent")).resolves.toBeUndefined()
+})
+
+test("an interrupt handled late spares the request and call that came after it", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
+  const h = await cancellingServer([])
+  await h.send("parent")
+  await h.server.startTool("old", "parent")
+  vi.setSystemTime(2_000)
+  const late = stopped("parent")
+  vi.setSystemTime(3_000)
+  await h.send("parent")
+  await h.server.startTool("new", "parent")
+  h.server.push(late)
+  await flush()
+  expect(h.cancelTurn).not.toHaveBeenCalled()
+  expect(console.error).toHaveBeenCalledExactlyOnceWith(
+    "[opencode-kiro] late interrupt of session parent ignored; a newer request was already sent",
+  )
+  h.report(["old"])
+  await flush()
+  expect(h.server.interrupt).not.toHaveBeenCalled()
+  h.report(["new"])
+  await flush()
+  expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
+})
+
+test("newer work in another session does not spare the interrupted one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
+  const h = await cancellingServer([])
+  await h.send("parent")
+  const late = stopped("parent")
+  vi.setSystemTime(2_000)
+  await h.send("other")
+  h.server.push(late)
+  await flush()
+  expect(h.cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "parent" })
+})
+
+test.each([undefined, 0])("an interrupt with creation time %s always cancels", async (created) => {
+  const h = await cancellingServer([])
+  await h.send("parent")
+  await h.server.startTool("call-a", "parent")
+  h.server.push({ ...stopped("parent"), created })
+  await flush()
+  expect(h.cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "parent" })
+  h.report(["call-a"])
+  await flush()
+  expect(h.server.interrupt).not.toHaveBeenCalled()
 })

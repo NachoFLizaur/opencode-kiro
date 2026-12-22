@@ -5,8 +5,9 @@ export type HostTurns = ReturnType<typeof createHostTurns>
 
 /** Host-side turn activity shared by the interrupt listener, the request queue and tool cancellation. */
 export function createHostTurns() {
-  const running = new Map<string, string>()
+  const running = new Map<string, { sessionID: string; since: number }>()
   const refused = new Set<string>()
+  const requests = new Map<string, number>()
   let cancelling = false
   return {
     running,
@@ -22,8 +23,20 @@ export function createHostTurns() {
       running.delete(callId)
       refused.delete(callId)
     },
-    releaseSession(sessionID: string) {
-      for (const [callId, owner] of running) if (owner === sessionID) running.delete(callId)
+    requestSent(headers: Record<string, string | undefined> | undefined) {
+      const sessionID = headers?.["x-opencode-session-id"]
+      if (sessionID) requests.set(sessionID, Date.now())
+    },
+    /** Release what an execution ended at `created` left behind; false when a newer request was already sent. */
+    releaseSession(sessionID: string, created?: number): boolean {
+      // Hosts without event times report 0 or nothing; everything then counts as older.
+      const end = created || Infinity
+      for (const [callId, call] of running) {
+        if (call.sessionID === sessionID && call.since <= end) running.delete(callId)
+      }
+      if ((requests.get(sessionID) ?? 0) > end) return false
+      requests.delete(sessionID)
+      return true
     },
   }
 }
@@ -45,7 +58,7 @@ export async function registerToolCancellation(
       console.error(`[opencode-kiro] Kiro cancelled tool ${callId}; host tool hooks unavailable, cannot stop host work`)
       return
     }
-    const sessionID = running.get(callId)
+    const sessionID = running.get(callId)?.sessionID
     if (!sessionID || typeof context.session.interrupt !== "function") {
       refused.add(callId)
       if (refused.size > 1024) refused.delete(refused.values().next().value!)
@@ -68,7 +81,7 @@ export async function registerToolCancellation(
       registrations.push(await context.tool.hook("execute.before", async (event) => {
         if (disposed) return
         if (refused.delete(event.id)) throw new Error("Kiro cancelled this tool call before execution")
-        running.set(event.id, event.sessionID)
+        running.set(event.id, { sessionID: event.sessionID, since: Date.now() })
       }))
       registrations.push(await context.tool.hook("execute.after", async (event) => {
         running.delete(event.id)

@@ -31,11 +31,16 @@ export function registerInterruptCancellation(
         event.type !== "session.execution.failed" &&
         event.type !== "session.execution.interrupted"
       ) continue
-      turns.releaseSession(event.data.sessionID)
+      const sessionID = event.data.sessionID
+      const latest = turns.releaseSession(sessionID, event.created)
       if (event.type !== "session.execution.interrupted" || event.data.reason !== "user") continue
+      if (!latest) {
+        console.error(`[opencode-kiro] late interrupt of session ${sessionID} ignored; a newer request was already sent`)
+        continue
+      }
       for (const sdk of resources.ownedSdks) {
         try {
-          if (canCancelTurn(sdk)) turns.cancel(() => sdk.cancelTurn({ sessionId: event.data.sessionID }))
+          if (canCancelTurn(sdk)) turns.cancel(() => sdk.cancelTurn({ sessionId: sessionID }))
         } catch (error) {
           console.error("[opencode-kiro] turn cancellation failed", error)
         }

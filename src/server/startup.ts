@@ -127,7 +127,10 @@ export function createStartupQueue(
           const method = Reflect.get(target, key, receiver)
           if (typeof method !== "function") return method
           if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) =>
-            run(id, options.abortSignal, () => Reflect.apply(method, target, [options]))
+            run(id, options.abortSignal, () => {
+              turns.requestSent(options.headers)
+              return Reflect.apply(method, target, [options])
+            })
           if (key !== "doStream") return method
           return async (options: Parameters<Language["doStream"]>[0]) => {
             const abort = new AbortController()
@@ -144,7 +147,10 @@ export function createStartupQueue(
                     if (options.abortSignal?.aborted) forward()
                     acquiring = run<
                       Awaited<ReturnType<Language["doStream"]>>
-                    >(id, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }]))
+                    >(id, abort.signal, () => {
+                      turns.requestSent(options.headers)
+                      return Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])
+                    })
                       .then(async (result) => {
                         if (abort.signal.aborted) { await turns.cancel(() => result.stream.cancel()); return }
                         reader = result.stream.getReader()
