@@ -34,12 +34,30 @@ until the next release.
 - **`engine` option.** Choose Kiro's `"v2"` or `"v3"` engine. Without it, v3 is used,
   with automatic fallback to v2. The active engine is shown in the server log and in a
   TUI toast.
+- **28 bundled models.** Kiro's models are available at startup, before kiro-cli answers
+  and without a models.dev catalogue. The list for your account then replaces them.
+- **The first message waits for Kiro.** Messages sent during startup wait up to 60 seconds
+  instead of failing. The TUI shows `Kiro is starting…`.
 
 ### Changed
 
 - `engine` and `agent` are read only from the plugin options. Values in the Kiro provider
   or model settings are ignored, with one log line.
+- A `contextWindows` entry in the Kiro provider or model settings now wins over the
+  model's own context window.
+- A `kiro` entry in a local model catalogue is replaced by the bundled models; its
+  provider settings are kept.
 - The plugin no longer passes `trustAllTools`.
+- Switching the Kiro account removes the old account's models at once and rejects
+  messages that are still waiting.
+
+### Fixed
+
+- A missing kiro-cli, a logout or an engine that cannot run fails the message at once with
+  its cause. The next message checks again, so a login in a terminal is enough.
+- OpenCode no longer retries Kiro errors that another attempt cannot fix, such as a
+  missing kiro-cli or an unknown model ID.
+- Logins and logouts are noticed again after OpenCode's event stream was interrupted.
 
 ## [0.5.2] - 2026-10-16
 
