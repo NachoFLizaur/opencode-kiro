@@ -7,10 +7,15 @@ export type StartupState =
   { kind: "failed"; error: unknown } |
   { kind: "invalidated" }
 
+/** Refusal texts shared with the retry guard, which must recognize every one of them. */
+export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; this message was not sent."
+export const STARTUP_CANCELLED = "Kiro startup was cancelled"
+export const ACCOUNT_CHANGED = "Kiro account changed during startup; retry this message."
+export const MODEL_UNAVAILABLE = "is not available for the connected account after discovery."
+
 const WAIT_MS = 60_000
-const timeout = () =>
-  new Error("Kiro did not become ready within 60 seconds; this message was not sent. Check Kiro sign-in and engine availability, then retry.")
-const cancelled = () => new DOMException("Kiro startup was cancelled", "AbortError")
+const timeout = () => new Error(`${STARTUP_TIMEOUT} Check Kiro sign-in and engine availability, then retry.`)
+const cancelled = () => new DOMException(STARTUP_CANCELLED, "AbortError")
 type Language = ReturnType<KiroACPProvider["languageModel"]>
 type Waiter = { resume(): void; reject(error: unknown): void }
 
@@ -66,7 +71,7 @@ export function createStartupQueue(
           if (expired && !fallback) return fail(timeout())
           if (state.kind === "pending" && !expired) return
           if (state.kind === "ready" && state.models && !state.models.some((model) => model.modelId === id)) {
-            return fail(new Error(`Kiro model "${id}" is not available for the connected account after discovery.`))
+            return fail(new Error(`Kiro model "${id}" ${MODEL_UNAVAILABLE}`))
           }
           settled = true
           cleanup()

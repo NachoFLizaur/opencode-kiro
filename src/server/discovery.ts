@@ -18,7 +18,7 @@ import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
-import type { StartupState } from "./startup.js"
+import { ACCOUNT_CHANGED, type StartupState } from "./startup.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -259,7 +259,7 @@ export function createDiscover(
     if (gen !== state.generation) return
     if (!active || (expected !== undefined && connectionKey(active) !== expected)) {
       state.startup?.({ kind: "failed", error: new Error(active ?
-        "Kiro account changed during startup; retry this message." :
+        ACCOUNT_CHANGED :
         "Not logged in. Run 'kiro-cli login' and connect Kiro.") })
       return
     }

@@ -1,14 +1,12 @@
-// Retry safety net for not-logged-in failures.
+// Retry safety net for failures that another attempt cannot fix.
 //
-// When kiro-cli is logged out, a turn fails with the SDK's not-logged-in
-// error. Retrying cannot help until the user logs in again, so the host's
-// retry loop would only add delay and repeat the same failure. The host fires
-// the `retry` session hook for every failure while attempts remain, with a
-// decision it proposes and the plugin may override; this module turns that
-// decision into "do not retry" for exactly the not-logged-in errors and leaves
-// every other error, and the host's proposal for it, untouched.
+// The host retries unknown errors up to ten times and fires the `retry` session
+// hook with a decision the plugin may override. This module turns it into "do
+// not retry" for: not-logged-in errors, a missing kiro-cli, engine refusals,
+// agent-mode policy refusals, unknown model ids, and the startup queue's own
+// refusals. Every other error keeps the host's proposal.
 //
-// Matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
+// Login matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
 // the machine-readable marker (`data.reason`) before the message phrases, and
 // it handles the `{ message }` shape the hook receives (the host's error type
 // carries `type`, `message` and `status` only, so the marker does not survive
@@ -20,6 +18,7 @@
 // The SDK import stays lazy so dist/server.js loads under plain Node without
 // touching kiro-acp-ai-provider at module import time.
 import type { Plugin } from "@opencode/plugin"
+import { ACCOUNT_CHANGED, MODEL_UNAVAILABLE, STARTUP_CANCELLED, STARTUP_TIMEOUT } from "./startup.js"
 
 const LOG_PREFIX = "[opencode-kiro]"
 
@@ -42,15 +41,23 @@ const POLICY_CAUSES = new Set([
   "foreign mode selection refused", "malformed mode notification", "malformed config notification",
   "session configuration budget exceeded", "malformed session update", "malformed security notification",
   "malformed own bridge status", "malformed tools notification", "foreign tool tag",
-  "foreign tool permission requested", "unknown tool tag source",
+  "foreign tool permission requested", "unknown tool tag source", "registration notification overflow",
   "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
 ])
 
+/** The SDK found no kiro-cli in the environment it was given. */
+export function isMissingCli(message: string): boolean {
+  return message.includes("No kiro-cli executable on ")
+}
+
 function isStartupRefusal(message: string): boolean {
-  return message.startsWith("Kiro did not become ready within 60 seconds; this message was not sent.") ||
-    message === "Kiro account changed during startup; retry this message." ||
-    (message.startsWith('Kiro model "') &&
-      message.endsWith('" is not available for the connected account after discovery.'))
+  return message.startsWith(STARTUP_TIMEOUT) || message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
+    (message.startsWith('Kiro model "') && message.endsWith(MODEL_UNAVAILABLE))
+}
+
+function isPermanent(message: string): boolean {
+  return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) ||
+    isMissingCli(message) || message.includes("Unknown model id: ")
 }
 
 function isPolicyRefusal(message: string): boolean {
@@ -144,8 +151,7 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
     async decide(input: RetryInput): Promise<void> {
       try {
         const error = input.error
-        if (typeof error?.message === "string" &&
-          (isPolicyRefusal(error.message) || isEngineRefusal(error.message) || isStartupRefusal(error.message))) {
+        if (typeof error?.message === "string" && isPermanent(error.message)) {
           input.decision = { retry: false }
           return
         }
