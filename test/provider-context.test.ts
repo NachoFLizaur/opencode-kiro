@@ -87,3 +87,22 @@ test("configured environment still reaches the provider", async () => {
   await server.sdk({ cwd: "/project", env: { KIRO_PROFILE: "work" } })
   expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ env: { KIRO_PROFILE: "work" } }))
 })
+
+test("a configured context window wins over the model limit and stays out of the provider settings", async () => {
+  const server = await setupServer({ discover: false })
+  const catalog = providerEditor()
+  const contextWindows = { "model-a": 100_000, "model-b": 0, "model-c": "large" }
+  catalog.editor.update("kiro", (provider) => { provider.settings = { contextWindows } })
+  server.transform(catalog.editor)
+  const settings = catalog.records.get("kiro")!.provider.settings!
+  expect(settings.contextWindows).toEqual(contextWindows)
+  const sdk = await server.sdk(settings) as KiroACPProvider
+  expect(await server.sdk({ ...settings, contextWindows: { "model-a": 50_000 } })).toBe(sdk)
+  for (const model of ["model-a", "model-b", "model-c"]) await server.language(sdk, 128_000, settings, model)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["model-a", { contextWindow: 100_000 }],
+    ["model-b", { contextWindow: 128_000 }],
+    ["model-c", { contextWindow: 128_000 }],
+  ])
+  expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ contextWindows: expect.anything() }))
+})

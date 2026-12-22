@@ -78,7 +78,7 @@ describe("engine provider settings", () => {
       const settings = provider.records.get("kiro")!.provider.settings!
 
       expect(settings).toEqual({
-        retained: true, cwd: server.directory,
+        retained: true, contextWindows: { "model-a": 200_000 }, cwd: server.directory,
         engine: "v3", agent: "custom", mcpTimeout: 12, stall,
       })
       expect(provider.records.get("kiro")!.models.size).toBe(discovery === "empty" ? 0 : BUNDLED_KIRO_MODELS.length)

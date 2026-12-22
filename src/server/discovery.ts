@@ -192,7 +192,7 @@ function applyProviderSettings(
   state: DiscoveryState,
 ): void {
   editor.update(KIRO_PROVIDER_ID, (provider: MutableProvider) => {
-    const { contextWindows: _windowMap, trustAllTools: _blanketTrust, ...settings } = provider.settings ?? {}
+    const { trustAllTools: _blanketTrust, ...settings } = provider.settings ?? {}
     provider.name = KIRO_INTEGRATION_NAME
     provider.integrationID = KIRO_INTEGRATION_ID as Integration.ID
     provider.package = KIRO_PROVIDER_PACKAGE

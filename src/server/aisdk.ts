@@ -122,6 +122,9 @@ function sanitizeSettings(options: Record<string, unknown>): Record<string, unkn
   return settings
 }
 
+const isWindow = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+
 // JSON-safe = only null/boolean/number/string and arrays/plain objects
 // thereof. Function or exotic-object identities cannot be represented in a
 // string key — never JSON-stringify those.
@@ -234,19 +237,19 @@ export async function registerAisdkHook(
         // (override, then per-model, then provider-level) handles the
         // settings-level efforts, so no further fallback is needed here.
         const effort = typeof event.options.effort === "string" ? event.options.effort : undefined
-        // Invalid host limits leave the SDK's context default intact.
-        const window = event.model.limit?.context
-        const contextWindow = typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined
+        // String(...) coercion local to this module on purpose: the branded
+        // Model.ID reads as a plain string at runtime, and discovery.ts's
+        // asString helper is private (non-exported).
+        const id = String(event.model.modelID)
+        // Invalid windows leave the SDK's context default intact.
+        const configured = (event.options.contextWindows as Record<string, unknown> | null | undefined)?.[id]
+        const contextWindow = [configured, event.model.limit?.context].find(isWindow)
         const overrides: KiroACPModelOverrides | undefined =
           effort === undefined && contextWindow === undefined ? undefined : {
             ...(effort === undefined ? {} : { effort }),
             ...(contextWindow === undefined ? {} : { contextWindow }),
           }
-        // String(...) coercion local to this module on purpose: the branded
-        // Model.ID reads as a plain string at runtime, and discovery.ts's
-        // asString helper is private (non-exported).
         const provider = event.sdk as KiroACPProvider
-        const id = String(event.model.modelID)
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, reportEngine, () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (!modelAvailable(id)) throw new Error(`Kiro model "${id}" is not available for the connected account after discovery.`)
