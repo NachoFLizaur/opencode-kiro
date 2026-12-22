@@ -11,8 +11,8 @@ function canCancelTurn(sdk: KiroACPProvider): sdk is CancellableProvider {
   return typeof (sdk as { cancelTurn?: unknown }).cancelTurn === "function"
 }
 
-/** Forward only user-interrupted session IDs to cancellable SDKs until cleanup
- * aborts, closes and awaits the consumer. */
+/** Release host tool calls as they end and forward user-interrupted session IDs to cancellable SDKs
+ * until cleanup aborts, closes and awaits the consumer. */
 export function registerInterruptCancellation(
   context: Plugin.Context,
   resources: AisdkResources,
@@ -25,6 +25,13 @@ export function registerInterruptCancellation(
       const result = await iterator.next()
       if (result.done || abort.signal.aborted) return
       const event = result.value
+      if (event.type === "session.tool.success" || event.type === "session.tool.failed") turns.releaseCall(event.data.id)
+      if (
+        event.type !== "session.execution.succeeded" &&
+        event.type !== "session.execution.failed" &&
+        event.type !== "session.execution.interrupted"
+      ) continue
+      turns.releaseSession(event.data.sessionID)
       if (event.type !== "session.execution.interrupted" || event.data.reason !== "user") continue
       for (const sdk of resources.ownedSdks) {
         try {

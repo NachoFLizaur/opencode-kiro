@@ -5,14 +5,25 @@ export type HostTurns = ReturnType<typeof createHostTurns>
 
 /** Host-side turn activity shared by the interrupt listener, the request queue and tool cancellation. */
 export function createHostTurns() {
+  const running = new Map<string, string>()
+  const refused = new Set<string>()
   let cancelling = false
   return {
+    running,
+    refused,
     get cancelling() { return cancelling },
     /** Run a cancellation the host already decided; SDK callbacks fired meanwhile only echo it. */
     cancel<T>(action: () => T): T {
       const outer = cancelling
       cancelling = true
       try { return action() } finally { cancelling = outer }
+    },
+    releaseCall(callId: string) {
+      running.delete(callId)
+      refused.delete(callId)
+    },
+    releaseSession(sessionID: string) {
+      for (const [callId, owner] of running) if (owner === sessionID) running.delete(callId)
     },
   }
 }
@@ -24,8 +35,7 @@ export async function registerToolCancellation(
   resources: AisdkResources,
   turns: HostTurns = createHostTurns()
 ): Promise<() => Promise<void>> {
-  const running = new Map<string, string>()
-  const cancelled = new Set<string>()
+  const { running, refused } = turns
   const interrupting = new Set<string>()
   const canObserve = typeof context.tool?.hook === "function"
   let disposed = false
@@ -37,8 +47,8 @@ export async function registerToolCancellation(
     }
     const sessionID = running.get(callId)
     if (!sessionID || typeof context.session.interrupt !== "function") {
-      cancelled.add(callId)
-      if (cancelled.size > 1024) cancelled.delete(cancelled.values().next().value!)
+      refused.add(callId)
+      if (refused.size > 1024) refused.delete(refused.values().next().value!)
       console.error(`[opencode-kiro] Kiro cancelled tool ${callId}; ${sessionID ? "host interrupt API unavailable" : "no running host call; dispatch will be refused if it arrives"}`)
       return
     }
@@ -57,7 +67,7 @@ export async function registerToolCancellation(
     if (canObserve) {
       registrations.push(await context.tool.hook("execute.before", async (event) => {
         if (disposed) return
-        if (cancelled.delete(event.id)) throw new Error("Kiro cancelled this tool call before execution")
+        if (refused.delete(event.id)) throw new Error("Kiro cancelled this tool call before execution")
         running.set(event.id, event.sessionID)
       }))
       registrations.push(await context.tool.hook("execute.after", async (event) => {
@@ -73,7 +83,7 @@ export async function registerToolCancellation(
     disposed = true
     resources.toolCancelled = undefined
     running.clear()
-    cancelled.clear()
+    refused.clear()
     interrupting.clear()
     const results = await Promise.allSettled(registrations.map((registration) => registration.dispose()))
     const errors = results.flatMap((result) => result.status === "rejected" ? [result.reason] : [])

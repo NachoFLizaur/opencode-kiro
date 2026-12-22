@@ -166,3 +166,31 @@ test("a host that stops reading a reply is not interrupted by the cancellations 
   await flush()
   expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
 })
+
+test.each([
+  ["session.tool.failed", { id: "call-a", sessionID: "parent" }],
+  ["session.tool.success", { id: "call-a", sessionID: "parent" }],
+  ["session.execution.failed", { sessionID: "parent" }],
+  ["session.execution.succeeded", { sessionID: "parent" }],
+  ["session.execution.interrupted", { sessionID: "parent", reason: "shutdown" }],
+])("%s releases a call that never reached the after hook", async (type, data) => {
+  const h = await cancellingServer(["call-a"])
+  await h.server.startTool("call-a", "parent")
+  await h.server.startTool("call-b", "other")
+  h.server.push({ type, created: Date.now(), data })
+  await flush()
+  h.report(["call-a"])
+  await flush()
+  expect(h.server.interrupt).not.toHaveBeenCalled()
+  h.report(["call-b"])
+  await flush()
+  expect(h.server.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "other" })
+})
+
+test("a call refused before it ran is forgotten once the host reports it failed", async () => {
+  const h = await cancellingServer([])
+  h.report(["call-a"])
+  h.server.push({ type: "session.tool.failed", created: Date.now(), data: { id: "call-a", sessionID: "parent" } })
+  await flush()
+  await expect(h.server.startTool("call-a", "parent")).resolves.toBeUndefined()
+})
