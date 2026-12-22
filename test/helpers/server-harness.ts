@@ -64,9 +64,11 @@ function eventStream() {
   const queue: unknown[] = []
   let wake: (() => void) | undefined
   let closed = false
+  let failure: unknown
   const iterator = {
     async next(): Promise<IteratorResult<unknown>> {
       while (!closed && queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
+      if (failure !== undefined) throw failure
       return closed ? { done: true, value: undefined } : { done: false, value: queue.shift() }
     },
     async return() {
@@ -78,6 +80,11 @@ function eventStream() {
   }
   return {
     iterator,
+    end(error?: unknown) {
+      closed = true
+      failure = error
+      wake?.()
+    },
     push(value: unknown) {
       queue.push(value)
       wake?.()
@@ -153,6 +160,7 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
     reload,
     raw,
     interrupt,
+    streams,
     startTool: (id: string, sessionID: string) => toolHooks.get("execute.before")!({ id, sessionID }),
     push(event: unknown) {
       for (const stream of streams) stream.push(event)

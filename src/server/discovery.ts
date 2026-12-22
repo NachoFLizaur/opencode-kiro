@@ -14,6 +14,7 @@
 import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
+import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { resolveDiscoveryEngine, supportsEngineStatus, type EngineStatus } from "./engine.js"
 import { isEngineRefusal, isNotLoggedInMessage } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
@@ -24,14 +25,12 @@ import type { StartupState } from "./startup.js"
 export const KIRO_PROVIDER_ID = "kiro"
 export const KIRO_PROVIDER_PACKAGE = "aisdk:kiro-acp-ai-provider"
 
-// Derive editor, record, mutation and event types from the installed domains;
-// the editor and event union are not exported from the package root.
+// Derive editor, record and mutation types from the installed domains;
+// the editor is not exported from the package root.
 type ProviderEditor = Parameters<Parameters<Plugin.Context["provider"]["transform"]>[0]>[0]
 type ProviderRecord = ReturnType<ProviderEditor["get"]>
 type MutableProvider = Parameters<Parameters<ProviderEditor["update"]>[1]>[0]
 type MutableModel = Parameters<Parameters<ProviderEditor["models"]["update"]>[2]>[0]
-type ServerEvent =
-  ReturnType<Plugin.Context["event"]["subscribe"]> extends AsyncIterable<infer E> ? E : never
 
 // DeepMutable maps over branded-string intersections and yields a non-string
 // mapped type; at runtime these values are plain strings, so reads coerce back
@@ -117,22 +116,20 @@ function clearDiscoveryTimers(state: DiscoveryState): void {
 }
 
 // discovery resources tracked for the aggregated cleanup (same pattern as
-// AuthResources): transform disposer, event iterator + its consumer task, and
-// the state carrying the inflight promise, the probe/retry timers and the
-// generation counter (invalidated on cleanup by a final bump).
+// AuthResources): transform disposer, event listener disposer, and the state
+// carrying the inflight promise, the probe/retry timers and the generation
+// counter (invalidated on cleanup by a final bump).
 export interface DiscoveryResources {
   state: DiscoveryState | undefined
   disposeTransform: (() => Promise<void>) | undefined
-  eventIterator: AsyncIterator<ServerEvent, unknown, unknown> | undefined
-  eventTask: Promise<void> | undefined
+  stopEvents: (() => Promise<void>) | undefined
 }
 
 export function createDiscoveryResources(): DiscoveryResources {
   return {
     state: undefined,
     disposeTransform: undefined,
-    eventIterator: undefined,
-    eventTask: undefined,
+    stopEvents: undefined,
   }
 }
 
@@ -409,7 +406,7 @@ export function createDiscover(
 // typed literal comparison would not compile (TS2367). `event.type` is read
 // through a widened `string` for the legacy check; this is deliberate
 // backward compatibility, not dead code.
-function isKiroCredentialEvent(event: ServerEvent): boolean {
+function isKiroCredentialEvent(event: HostEvent): boolean {
   const type: string = event.type
 
   // legacy hosts (pre multi-account): kiro-scope on the payload
@@ -429,35 +426,6 @@ function isKiroCredentialEvent(event: ServerEvent): boolean {
   if (type !== "credential.updated") return false
   const data = (event as { data?: { integrationID?: unknown } }).data
   return data?.integrationID === undefined || data.integrationID === KIRO_INTEGRATION_ID
-}
-
-// setup-owned event consumer: filters the credential events for Kiro and runs
-// a discovery. Login/logout is never inferred from the event — discover()
-// re-checks `connection.active`. Never rejects (cleanup awaits this task).
-//
-// The discovery is started without awaiting it so the loop returns to the
-// iterator immediately. A login emits several credential events in quick
-// succession; while the first probe is in flight, the events that follow
-// coalesce onto it inside discover(), so one login yields one probe per
-// location. Awaiting here instead would serialize the events and run one probe
-// per event.
-async function consumeEvents(
-  iterator: AsyncIterator<ServerEvent, unknown, unknown>,
-  discover: (reason: string) => Promise<void>,
-): Promise<void> {
-  try {
-    while (true) {
-      const result = await iterator.next()
-      if (result.done) return
-      const event = result.value
-      if (isKiroCredentialEvent(event)) {
-        // discovery failures must not kill the event loop
-        void discover(event.type).catch(() => {})
-      }
-    }
-  } catch {
-    // subscription ended (cleanup called return()) or transport error
-  }
 }
 
 // register the provider transform + event consumer and kick off one coalesced
@@ -498,14 +466,19 @@ export async function registerDiscovery(
   )
   resources.disposeTransform = registration.dispose
 
-  const iterator = context.event.subscribe()[Symbol.asyncIterator]()
-  resources.eventIterator = iterator
-  resources.eventTask = consumeEvents(iterator, discover)
+  // Login/logout is never inferred from the event: discover() re-checks
+  // `connection.active`. It is not awaited, so the burst of credential events
+  // one login emits coalesces onto a single probe.
+  resources.stopEvents = listenToHostEvents(context, "credential", (event, renewed) => {
+    // Credential events may have been missed while disconnected.
+    const recheck = renewed && (options.discover || state.generation > 0)
+    if (recheck || isKiroCredentialEvent(event)) void discover(event.type).catch(() => {})
+  })
 
   // setup kick-off: one coalesced discovery, fire-and-forget so setup does
   // not block on model listing; discover() never rejects past this guard.
   // `discover: false` gates only this setup-time kick-off — the event-driven
-  // path (consumeEvents → discover) stays live so a user who logs in later
+  // path (listenToHostEvents → discover) stays live so a user who logs in later
   // still gets models.
   if (options.discover && (await context.integration.connection.active(KIRO_INTEGRATION_ID))) {
     void discover("setup").catch(() => {})
@@ -521,19 +494,9 @@ export async function registerDiscovery(
 
     const errors: unknown[] = []
 
-    const eventIterator = resources.eventIterator
-    resources.eventIterator = undefined
-    if (eventIterator?.return !== undefined) {
-      try {
-        await eventIterator.return()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-
-    const eventTask = resources.eventTask
-    resources.eventTask = undefined
-    if (eventTask !== undefined) await eventTask // never rejects
+    const stopEvents = resources.stopEvents
+    resources.stopEvents = undefined
+    if (stopEvents !== undefined) await stopEvents() // never rejects
 
     const disposeTransform = resources.disposeTransform
     resources.disposeTransform = undefined
