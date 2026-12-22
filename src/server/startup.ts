@@ -46,6 +46,8 @@ export function createStartupQueue(
   let visible = false
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
   const waiters = new Set<Waiter>()
+  // Requests the SDK may still be working on; cleanup aborts them so none outlives its provider.
+  const active = new Set<AbortController>()
   const notify = (waiting: boolean) => { try { notice(waiting) } catch {} }
   const quiet = () => {
     if (waiters.size) return
@@ -205,6 +207,7 @@ export function createStartupQueue(
       disposed = true
       nonFinalAnswer = false
       for (const waiter of [...waiters]) waiter.reject(cancelled())
+      for (const request of [...active]) turns.cancel(() => request.abort(cancelled()))
       quiet()
     },
     wrap<T>(model: T, id: string, ownEnv = false): T {
@@ -214,16 +217,23 @@ export function createStartupQueue(
         get(target, key, receiver) {
           const method = Reflect.get(target, key, receiver)
           if (typeof method !== "function") return method
-          if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) =>
-            run(id, ownEnv, options.abortSignal, () => {
+          if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) => {
+            const abort = new AbortController()
+            const abortSignal = AbortSignal.any([abort.signal, ...(options.abortSignal ? [options.abortSignal] : [])])
+            active.add(abort)
+            return run(id, ownEnv, abortSignal, () => {
               turns.requestSent(options.headers)
-              return Reflect.apply(method, target, [options])
-            })
+              return Reflect.apply(method, target, [{ ...options, abortSignal }])
+            }).finally(() => active.delete(abort))
+          }
           if (key !== "doStream") return method
           return async (options: Parameters<Language["doStream"]>[0]) => {
             const abort = new AbortController()
             const forward = () => turns.cancel(() => abort.abort(options.abortSignal?.reason ?? cancelled()))
-            const cleanup = () => options.abortSignal?.removeEventListener("abort", forward)
+            const cleanup = () => {
+              active.delete(abort)
+              options.abortSignal?.removeEventListener("abort", forward)
+            }
             let reader: ReadableStreamDefaultReader | undefined
             let acquiring: Promise<void> | undefined
             // Zero prefetch defers admission to first pull; cancellation aborts only this request.
@@ -231,8 +241,10 @@ export function createStartupQueue(
               async pull(controller) {
                 try {
                   if (!acquiring) {
+                    active.add(abort)
                     abort.signal.addEventListener("abort", () => {
-                      if (!options.abortSignal?.aborted) return
+                      active.delete(abort)
+                      if (!options.abortSignal?.aborted && !disposed) return
                       // The model may never settle its own read after an abort.
                       controller.error(abort.signal.reason)
                       void reader?.cancel(abort.signal.reason).catch(() => {})

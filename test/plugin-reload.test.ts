@@ -91,3 +91,25 @@ test("the settings identify one setup: stable across provider reloads, unknown t
   expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ instance: expect.anything() }))
   expect(JSON.stringify(log.mock.calls)).not.toContain(instance)
 })
+
+test("cleanup cancels an answer that is still streaming", async () => {
+  holding = true
+  const server = await setupServer()
+  const reader = (await (await createHostCache()(server)).doStream({})).stream.getReader()
+  expect(await reader.read()).toEqual({ done: false, value: "provider 1" })
+  const pending = expect(reader.read()).rejects.toMatchObject({ name: "AbortError", message: "Kiro startup was cancelled" })
+  await flush()
+  await server.cleanup()
+  await pending
+  expect(open!.signal.aborted).toBe(true)
+  expect(open!.cancelled).toBe(true)
+})
+
+test("cleanup cancels a generation that is still running", async () => {
+  const server = await setupServer()
+  const pending = expect((await createHostCache()(server)).doGenerate({})).rejects.toMatchObject({ name: "AbortError" })
+  await flush()
+  expect(open).toBeDefined()
+  await server.cleanup()
+  await pending
+})

@@ -145,7 +145,7 @@ async function cancellingServer(calls: string[]) {
   const generate = (sessionID: string) => language.doGenerate({ headers: { "x-opencode-session-id": sessionID } })
   async function send(sessionID: string) {
     const reader = (await language.doStream({ headers: { "x-opencode-session-id": sessionID } })).stream.getReader()
-    void reader.read()
+    void reader.read().catch(() => {})
     await flush()
     return reader
   }
