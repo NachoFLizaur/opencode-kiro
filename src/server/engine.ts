@@ -130,7 +130,7 @@ export function observeEngineModel<T>(
   })
 }
 
-/** Older SDKs have no engine status and ignore the engine option. */
+/** Without the status method, the plugin makes no claim about the active engine. */
 export function hasEngineStatus(client: unknown): boolean {
   return typeof (client as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
 }

@@ -96,8 +96,6 @@ function isKiroPackage(pkg: string): boolean {
 //    createKiroAcp — dropping unknown keys is the allowlist's point.
 // The `satisfies` clause is the compile pin: an SDK key rename breaks the
 // build here.
-type ProviderSettings = KiroACPProviderSettings
-
 const SETTINGS_ALLOWLIST = [
   "cwd",
   "model",
@@ -110,7 +108,7 @@ const SETTINGS_ALLOWLIST = [
   "mcpTimeout",
   "stall",
   "engine",
-] as const satisfies readonly (keyof ProviderSettings)[]
+] as const satisfies readonly (keyof KiroACPProviderSettings)[]
 
 // pick the allowlisted keys present on the event options (skip undefined).
 // The returned object is used for both the cache key and the `createKiroAcp`
@@ -209,7 +207,7 @@ export async function registerAisdkHook(
         if (resources.closed) throw cancelled()
         sdk = key === undefined ? undefined : resources.cache.get(key)
         if (sdk === undefined) {
-          sdk = createKiroAcp(settings as ProviderSettings)
+          sdk = createKiroAcp(settings as KiroACPProviderSettings)
           resources.ownedSdks.add(sdk)
           const cancellable = sdk as KiroACPProvider & {
             onToolCallCancelled?: (listener: (callId: string) => void) => () => void
