@@ -1,7 +1,8 @@
-// Server plugin: setup composition. Registers the Integration/auth flow, the
-// provider transform + discovery lifecycle, the logout detector, the retry
-// guard, and the AISDK hooks over one per-location ServerState with an
-// aggregated cleanup (src/server/lifecycle.ts).
+// Server plugin: setup composition. Registers the engine and startup notices, the
+// Integration/auth flow, the provider transform + discovery lifecycle, the logout
+// detector, the retry guard, tool cancellation, the AISDK hooks and the interrupt
+// listener over one per-location ServerState with an aggregated cleanup
+// (src/server/lifecycle.ts).
 //
 // Installed-types note: `@opencode/plugin` (root promise export) namespaces its
 // types as `Plugin.Plugin` / `Plugin.Context` / `Plugin.Cleanup` via
@@ -64,19 +65,20 @@ function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
   return Object.keys(stall).length > 0 ? stall : undefined
 }
 
-// setup order: resolve plugin options -> build per-location state ->
-// registerAuth (Integration `kiro` + Kiro CLI Login OAuth; the transform also
+// setup order: resolve plugin options -> build per-location state -> engine and
+// startup notices (read-only RPC for the TUI) -> registerAuth (Integration `kiro` + Kiro CLI Login OAuth; the transform also
 // publishes the logout stage) -> registerDiscovery (captures cwd from
-// integration.list().location, registers the provider transform + event
-// consumer, kicks off one initial discovery when already connected and
-// `discover` is not false) -> registerLogoutDetector (provider-scoped
+// integration.list().location, publishes the bundled models, listens for
+// credential events and, unless `discover` is false, starts one discovery that
+// waiting requests follow; without a login it fails them at once) -> registerLogoutDetector (provider-scoped
 // `context` session hook probing kiro-cli's auth state) -> registerRetryGuard
-// (provider-scoped `retry` session hook that stops retries of not-logged-in
-// failures) -> registerToolCancellation (tool hooks matching Kiro's
+// (provider-scoped `retry` session hook that stops retries of failures another
+// attempt cannot fix) -> registerToolCancellation (tool hooks matching Kiro's
 // cancellations to host calls) -> registerAisdkHook (plugin-owned createKiroAcp
-// provider) -> registerInterruptCancellation (event listener that cancels Kiro
-// turns the user stopped; last, so cleanup stops it before the providers) ->
-// return the one aggregated, idempotent cleanup.
+// provider, whose requests go through the startup queue) ->
+// registerInterruptCancellation (event listener that releases ended tool calls
+// and cancels Kiro turns the user stopped; last, so cleanup stops it before the
+// providers) -> return the one aggregated, idempotent cleanup.
 //
 // The logout detector is built before registerAuth because the login flow
 // reports its authenticated observations to it; the detector's own hook is

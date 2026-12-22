@@ -48,7 +48,7 @@ export function createServerState(): ServerState {
 // discipline: auth (kill login child, clear poll timer, settle pending poll,
 // dispose the integration registration), discovery (final generation bump so
 // pending discoveries are discarded, stop/await the event listener, dispose
-// the provider transform), logout (cancel the follow-up timer, drop in-flight
+// the provider transform, stop the engine probe), logout (cancel the follow-up timer, drop in-flight
 // probe results, dispose the session hook registration), retry guard (dispose
 // its session hook registration; it holds no other resource), tool
 // cancellation (dispose its tool hooks), aisdk (dispose the hook registration,

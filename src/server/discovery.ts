@@ -8,8 +8,8 @@
 // call). `provider.reload()` is only ever called from discovery code paths, never
 // from inside the transform. Duplicate runtime modelIds or an exception leave the
 // previous provider data untouched; an empty list is an answer and removes all models.
-// A probe that fails or exceeds its deadline is reported on stderr and retried
-// with bounded backoff while the connection stays active.
+// A failed or late probe is reported on stderr; unless the failure is final, it is
+// retried with bounded backoff while the connection stays active.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
@@ -475,13 +475,12 @@ function isKiroCredentialEvent(event: HostEvent): boolean {
   return data?.integrationID === undefined || data.integrationID === KIRO_INTEGRATION_ID
 }
 
-// register the provider transform + event consumer and kick off one coalesced
-// initial discovery when Kiro is already connected and `options.discover` is
-// not false. Returns one disposer that invalidates pending generations, clears
-// the probe/retry timers, stops/awaits the event consumer, and unregisters the
-// transform. An in-flight `listModels` has no documented cancellation — it is
-// not awaited; the final generation bump guarantees its completion is
-// discarded.
+// register the provider transform + event consumer and, unless `options.discover`
+// is false, start one initial discovery. Returns one disposer that invalidates
+// pending generations, clears the probe/retry timers, stops/awaits the event
+// consumer and the engine probe, and unregisters the transform. An in-flight
+// `listModels` has no documented cancellation, so it is not awaited; the final
+// generation bump guarantees its completion is discarded.
 export async function registerDiscovery(
   context: Plugin.Context,
   resources: DiscoveryResources,
