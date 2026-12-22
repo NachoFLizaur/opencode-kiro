@@ -4,8 +4,7 @@ import { createHostTurns, type HostTurns } from "./tool-cancellation.js"
 export type StartupState =
   { kind: "pending"; nonFinalFailure?: boolean } |
   { kind: "ready"; models?: readonly { modelId: string }[] } |
-  { kind: "failed"; error: unknown; missingCli?: boolean } |
-  { kind: "invalidated" }
+  { kind: "failed"; error: unknown; missingCli?: boolean }
 
 /** Refusal texts shared with the retry guard, which must recognize every one of them. */
 export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; this message was not sent."
@@ -42,7 +41,7 @@ export function createStartupQueue(
 
   /** True when a request may be sent, false while it must wait; throws its refusal. */
   const admits = (id: string, ownEnv: boolean, expired: boolean): boolean => {
-    if (disposed || state.kind === "invalidated") throw cancelled()
+    if (disposed) throw cancelled()
     if (state.kind === "failed") {
       // Discovery only searched the host's PATH; the SDK searches the provider's own environment.
       if (state.missingCli && ownEnv) return true
@@ -113,13 +112,6 @@ export function createStartupQueue(
   return {
     update(next: StartupState) {
       if (disposed) return
-      if (next.kind === "invalidated") {
-        nonFinalAnswer = false
-        for (const waiter of [...waiters]) waiter.reject(cancelled())
-        shown = false
-        state = { kind: "pending" }
-        return
-      }
       if (next.kind === "pending" && state.kind !== "pending") shown = false
       if (next.kind === "pending" && next.nonFinalFailure) nonFinalAnswer = true
       if (next.kind === "failed" || (next.kind === "ready" && next.models !== undefined)) nonFinalAnswer = false

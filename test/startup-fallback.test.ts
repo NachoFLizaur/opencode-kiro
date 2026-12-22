@@ -109,7 +109,7 @@ test("an account change clears the previous account's transient-reply fallback",
   await flush()
   server.raw.integration.connection.active.mockResolvedValue({ type: "credential", id: "after", label: "After", method: "oauth" })
   server.credentialChanged()
-  await expect(cancelled).resolves.toMatchObject({ name: "AbortError" })
+  await expect(cancelled).resolves.toMatchObject({ message: "Kiro account changed during startup; retry this message." })
   const next = await reader(server, "new account without a reply")
   const outcome = next.read().then(() => undefined, (error: Error) => error.message)
   await vi.advanceTimersByTimeAsync(60_000)

@@ -189,7 +189,7 @@ test("invalidation waits for the active-connection check to confirm logout", asy
   expect(pending.result).toBeUndefined()
   checked(undefined)
   await pending.promise
-  expect(String((pending.result as { error: unknown }).error)).toContain("Kiro startup was cancelled")
+  expect(String((pending.result as { error: unknown }).error)).toContain("Not logged in")
   expect(calls).toEqual([])
 })
 

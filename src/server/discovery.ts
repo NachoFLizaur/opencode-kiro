@@ -97,6 +97,8 @@ const RETRY_BACKOFF_MS: readonly number[] = [5_000, 20_000, 60_000]
 // is stable so operators can grep for it.
 const LOG_PREFIX = "[opencode-kiro]"
 
+const LOGGED_OUT = "Not logged in. Run 'kiro-cli login' and connect Kiro."
+
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -258,9 +260,7 @@ export function createDiscover(
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (gen !== state.generation) return
     if (!active || (expected !== undefined && connectionKey(active) !== expected)) {
-      state.startup?.({ kind: "failed", error: new Error(active ?
-        ACCOUNT_CHANGED :
-        "Not logged in. Run 'kiro-cli login' and connect Kiro.") })
+      state.startup?.({ kind: "failed", error: new Error(active ? ACCOUNT_CHANGED : LOGGED_OUT) })
       return
     }
     const uniqueIds = new Set(discovered.map((model) => model.modelId))
@@ -375,8 +375,7 @@ export function createDiscover(
   return async function discover(_reason: string): Promise<void> {
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (!active) {
-      state.startup?.({ kind: "invalidated" })
-      state.startup?.({ kind: "failed", error: new Error("Not logged in. Run 'kiro-cli login' and connect Kiro.") })
+      state.startup?.({ kind: "failed", error: new Error(LOGGED_OUT) })
       clearDiscoveryTimers(state)
       state.generation += 1
       state.inflight = undefined
@@ -388,7 +387,7 @@ export function createDiscover(
 
     const key = connectionKey(active)
     if (state.connectionKey !== undefined && key !== state.connectionKey) {
-      state.startup?.({ kind: "invalidated" })
+      state.startup?.({ kind: "failed", error: new Error(ACCOUNT_CHANGED) })
       state.generation += 1
       clearDiscoveryTimers(state)
       state.inflight = undefined
@@ -500,7 +499,7 @@ export async function registerDiscovery(
   if (options.discover && (await context.integration.connection.active(KIRO_INTEGRATION_ID))) {
     void discover("setup").catch(() => {})
   } else if (!options.discover) startup?.({ kind: "ready" })
-  else startup?.({ kind: "failed", error: new Error("Not logged in. Run 'kiro-cli login' and connect Kiro.") })
+  else startup?.({ kind: "failed", error: new Error(LOGGED_OUT) })
 
   return async () => {
     // final bump: any in-flight discovery completion becomes stale. The bump

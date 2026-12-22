@@ -248,11 +248,11 @@ test.each(["Not logged in. Run 'kiro-cli login'", "No supported Kiro engine: una
   },
 )
 
-test("logout invalidates queued messages before late discovery can release them", async () => {
+test("logout fails queued messages with the login cause before late discovery can release them", async () => {
   const server = await setupServer()
   const { language } = await request(server)
   const reader = (await language.doStream({ prompt: "old account" })).stream.getReader()
-  const outcome = expect(reader.read()).rejects.toThrow("Kiro startup was cancelled")
+  const outcome = expect(reader.read()).rejects.toThrow("Not logged in. Run 'kiro-cli login' and connect Kiro.")
   server.raw.integration.connection.active.mockResolvedValue(undefined)
   server.credentialChanged()
   await outcome
@@ -318,7 +318,7 @@ test("an account switch supersedes the old in-flight inventory instead of releas
   const oldInventory = discover
   const { language } = await request(server)
   const oldReader = (await language.doStream({ prompt: "old account" })).stream.getReader()
-  const oldOutcome = expect(oldReader.read()).rejects.toThrow("Kiro startup was cancelled")
+  const oldOutcome = expect(oldReader.read()).rejects.toThrow("Kiro account changed during startup; retry this message.")
   server.raw.integration.connection.active.mockResolvedValue({ type: "credential", id: "new", label: "New", method: "oauth" } as unknown as { integrationID: string })
   server.credentialChanged()
   await oldOutcome
