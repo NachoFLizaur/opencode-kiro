@@ -182,7 +182,7 @@ describe("dependency pins and installed plugin API", () => {
       [pkg.devDependencies, "@opencode/plugin", "2.0.20"],
       [pkg.dependencies, "@opentui/solid", "0.5.12"],
       [pkg.dependencies, "solid-js", "1.9.12"],
-      [pkg.dependencies, "kiro-acp-ai-provider", "4.0.0"],
+      [pkg.dependencies, "kiro-acp-ai-provider", "4.0.1"],
     ]
 
     for (const [block, name, version] of expected) {
@@ -333,7 +333,7 @@ const hostSensitivePins = async (): Promise<Array<[name: string, version: string
   ]
 }
 
-const TESTED_OPENCODE_SHA = "042d0832f5f3a73eaa039a58a7d565776f6d4290"
+const TESTED_OPENCODE_SHA = "e78283a2217c8c7501c5b45a4687ab1781f8e8c2"
 
 describe("packaging and docs invariants", () => {
   test("pack payload is dist-only", async () => {

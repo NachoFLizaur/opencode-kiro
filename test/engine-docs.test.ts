@@ -11,7 +11,7 @@ test("README explains the engine choice in its own section", () => {
   const text = normalize(engines(read("README.md")))
   expect(text).toMatch(/v2 is Kiro's previous engine/)
   expect(text).toMatch(/fallback for kiro-cli installations that cannot run v3/)
-  expect(text).toMatch(/only in releases after 0\.5\.2/)
+  expect(text).toMatch(/since 0\.6\.0/)
 })
 
 test("no README example combines the engine option with a release that lacks it", () => {
@@ -42,7 +42,7 @@ test("the SDK dependency remains exactly pinned and synchronized with the lockfi
   const pkg = JSON.parse(read("package.json"))
   const lock = JSON.parse(read("package-lock.json"))
   const pin = pkg.dependencies["kiro-acp-ai-provider"]
-  expect(pin).toBe("4.0.0")
+  expect(pin).toBe("4.0.1")
   expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
   expect(lock.packages[""].dependencies["kiro-acp-ai-provider"]).toBe(pin)
   expect(lock.packages["node_modules/kiro-acp-ai-provider"].version).toBe(pin)

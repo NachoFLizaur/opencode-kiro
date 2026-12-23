@@ -5,32 +5,40 @@ All notable changes to `opencode-kiro` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The `0.5.x` stable line targets **OpenCode 2 stable 2.0.x** with a tested reference
+The `0.6.x` stable line targets **OpenCode 2 stable** with a tested reference
 host per release; later releases are not guaranteed to work. It is published to npm
 `latest` from `main`. It does not work with OpenCode v1; v1 users should pin
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-23
 
-Moves `kiro-acp-ai-provider` to `4.0.0`, which runs Kiro's v3 engine by default. See
-[docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md). The package version stays `0.5.2`
-until the next release.
+Moves `kiro-acp-ai-provider` to `4.0.1`, which runs Kiro's v3 engine by default, and is
+tested on OpenCode 2.6.7 with kiro-cli 3.13.0. This release is published to npm `latest`
+from `main`. OpenCode v1 users should stay on `opencode-kiro@0.4.0`.
 
 ### Compatibility
+
+| Item | Value |
+|---|---|
+| Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
+| Package version | `0.6.0` |
 
 | Package | Pinned version | Where |
 |---|---|---|
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
 | `@opentui/solid` | `0.5.12` | dependencies (exact; bundler-external, never bundled) |
 | `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
-| `kiro-acp-ai-provider` | `4.0.0` | dependencies (exact; moved from `3.3.2`) |
+| `kiro-acp-ai-provider` | `4.0.1` | dependencies (exact; moved from `3.3.2`) |
+
+Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
+releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.0`.
 
 ### Added
 
 - **Interrupting stops Kiro.** Interrupting a session in OpenCode 2.0.21 or later also
   stops its Kiro turn. A message stopped while Kiro is starting is not sent. When Kiro
-  cancels a tool call or `mcpTimeout` expires, the OpenCode run is interrupted.
+  cancels a running tool call or `mcpTimeout` expires, the OpenCode run is interrupted.
 - **`engine` option.** Choose Kiro's `"v2"` or `"v3"` engine. Without it, v3 is used,
   with automatic fallback to v2. The active engine is shown in the server log and in a
   TUI toast.
@@ -42,8 +50,13 @@ until the next release.
 
 ### Changed
 
+- **Kiro no longer loads the project's `.kiro` configuration**: steering, skills, agents,
+  `mcp.json` and hooks. Put project instructions in `AGENTS.md` or OpenCode's
+  `instructions` setting. Kiro's agent file is no longer written to `.kiro/agents`.
 - `engine` and `agent` are read only from the plugin options. Values in the Kiro provider
-  or model settings are ignored, with one log line.
+  or model settings are ignored.
+- kiro-cli is found only in absolute `PATH` entries, not in the project or its
+  `node_modules/.bin`.
 - A `contextWindows` entry in the Kiro provider or model settings now wins over the
   model's own context window.
 - A `kiro` entry in a local model catalogue is replaced by the bundled models; its
@@ -54,6 +67,13 @@ until the next release.
 
 ### Fixed
 
+- The first message after a start no longer fails with "Model unavailable" (#11), and
+  `opencode run --model kiro/<model>` works.
+- After a compaction, Kiro gets the summary and the conversation goes on (#10).
+- OpenCode's Plan mode instructions reach Kiro (#8). OpenCode still allows shell commands
+  in Plan mode.
+- The stall notice mentions an overloaded model only when kiro-cli's log does, and that log
+  is now also found on Linux (#9).
 - A missing kiro-cli, a logout or an engine that cannot run fails the message at once with
   its cause. The next message checks again, so a login in a terminal is enough.
 - OpenCode no longer retries Kiro errors that another attempt cannot fix, such as a
@@ -62,6 +82,13 @@ until the next release.
   config sets a lower limit.
 - Logins and logouts are noticed again after OpenCode's event stream was interrupted.
 - The TUI shows Kiro credits again on OpenCode 2.1.0 and later.
+
+### Thanks
+
+- @arkad-cm: reporting the failing first message (#11)
+- @WikDra: reporting the lost compaction summary (#10)
+- @nypyp: the detailed report on the stall notice (#9)
+- @anat0lius: reporting the Plan mode problem (#8)
 
 ## [0.5.2] - 2026-10-16
 
@@ -818,6 +845,7 @@ v1 plugin contract throughout: singular `plugin` arrays in `opencode.json` and
 `tui.json`, the `opencode plugin opencode-kiro` installer, and `part.metadata.kiro`
 credits. Full documentation: the README at the `v0.4.0` tag.
 
+[0.6.0]: https://www.npmjs.com/package/opencode-kiro/v/0.6.0
 [0.5.2]: https://www.npmjs.com/package/opencode-kiro/v/0.5.2
 [0.5.1]: https://www.npmjs.com/package/opencode-kiro/v/0.5.1
 [0.5.0]: https://www.npmjs.com/package/opencode-kiro/v/0.5.0
