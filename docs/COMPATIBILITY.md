@@ -56,6 +56,48 @@ generation uses the package-keyed protocol map in `packages/core/src/variant.ts`
 which has no Kiro or generic `aisdk:` entry; runtime effort enrichment stays with
 the plugin.
 
+## Engine selection and required SDK
+
+Releases after 0.5.2 accept `engine: "v2"` or `engine: "v3"`; invalid values produce one
+diagnostic and are ignored as unset. Explicit choices reach the provider even when discovery is disabled,
+pending or unavailable. Unset means the SDK default: v3 with automatic v2 fallback
+in SDK 4.0.0. Discovery uses the resolved engine after prompt-free startup, or the
+explicit option. Status feature checks remain defensive; older SDKs are not supported.
+
+The SDK falls back only at startup, never mid-conversation, with one warning per
+process naming the cause. Explicit v2 forces v2; explicit v3 refuses with the named
+cause when it cannot run, rather than falling back. Compatibility refusals and
+agent-mode policy errors are not retried.
+
+The active engine and fallback reason are logged and sent through read-only RPC
+to the TUI, without reloading integration or provider definitions. With the
+status-capable SDK, the provider route and settings are bound before discovery;
+already listed catalog models do not wait for the engine probe or model listing
+to become routable. Older SDKs retain their existing discovery behavior.
+OpenCode 2.5.1's `ui.toast.show` supports an informational
+5-second engine toast or a 10-second fallback warning. Unchanged status is not
+repeated; this is not a permanent status line or a transcript message. The full
+reason remains in the server log. With discovery disabled, the main client's
+first successful startup supplies the status. If status is unavailable or not
+ready, the plugin makes no resolved-engine claim.
+
+**Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
+SDK 4.0.0 supplies the v3 default, `getClient().getEngineStatus()` and
+`onToolCallCancelled()`. The plugin package version is unchanged.
+
+The plugin omits `trustAllTools` for the default, explicit v3 and explicit v2.
+In SDK 4.0.0, that flag has no effect with a configured agent on v2, and
+the SDK's own-bridge one-time approvals also apply after automatic v2 fallback.
+Omitting the flag changes no configured-agent permission behavior there and avoids
+the v3 ignored-option warning.
+
+SDK-originated tool cancellation uses `execute.before` / `execute.after` call IDs
+to interrupt the owning OpenCode session with `session.interrupt`. OpenCode 2.5.1
+does not expose a per-call stop method to a server plugin: this stops the run,
+not just that tool. Early cancellation IDs refuse dispatch while retained (newest
+1024). Missing SDK hooks disable forwarding; missing host hooks or interrupt API
+are logged. Tools must honor their abort signals to stop external work.
+
 ## Verifying your install
 
 1. Pin the plugin spec in your OpenCode config for reproducible installs. The host

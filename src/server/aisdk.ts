@@ -17,7 +17,8 @@ import type { KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings } 
 // version string (a default import would inline the whole package.json,
 // including dependency names the packaging tests reject).
 import { version as PKG_VERSION } from "../../package.json"
-import { KIRO_PROVIDER_ID } from "./discovery.js"
+import { KIRO_PROVIDER_ID, type KiroPluginOptions } from "./discovery.js"
+import { observeEngineModel, type EngineStatus } from "./engine.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -61,6 +62,7 @@ export interface AisdkResources {
   ownedSdks: Set<KiroACPProvider>
   cache: Map<string, KiroACPProvider>
   disposeHooks: Array<() => Promise<void>>
+  toolCancelled?: (callId: string) => void
 }
 
 export function createAisdkResources(): AisdkResources {
@@ -87,30 +89,32 @@ function isKiroPackage(pkg: string): boolean {
 //    createKiroAcp — dropping unknown keys is the allowlist's point.
 // The `satisfies` clause is the compile pin: an SDK key rename breaks the
 // build here.
+type ProviderSettings = KiroACPProviderSettings
+
 const SETTINGS_ALLOWLIST = [
   "cwd",
   "model",
   "agent",
-  "trustAllTools",
   "agentPrompt",
   "env",
   "clientInfo",
   "sessionId",
   "contextWindow",
-  "contextWindows",
   "mcpTimeout",
   "stall",
-] as const satisfies readonly (keyof KiroACPProviderSettings)[]
+  "engine",
+] as const satisfies readonly (keyof ProviderSettings)[]
 
 // pick the allowlisted keys present on the event options (skip undefined).
 // The returned object is used for both the cache key and the `createKiroAcp`
-// argument, so key and factory input can never diverge. Values are trusted:
-// they originate from this plugin's own provider transform (discovery.ts
-// provider settings).
+// argument, so key and factory input can never diverge. User and project
+// configuration can add to these values, so the hook takes `engine` and
+// `agent` from the plugin options instead.
 function sanitizeSettings(options: Record<string, unknown>): Record<string, unknown> {
   const settings: Record<string, unknown> = {}
   for (const key of SETTINGS_ALLOWLIST) {
     const value = options[key]
+    if (key === "engine" && value !== "v2" && value !== "v3") continue
     if (value !== undefined) settings[key] = value
   }
   return settings
@@ -160,7 +164,10 @@ export function stableSettingsKey(settings: Record<string, unknown>): string | u
 export async function registerAisdkHook(
   context: Plugin.Context,
   resources: AisdkResources,
+  options: KiroPluginOptions,
+  reportEngine: (status: EngineStatus | undefined) => void = () => {},
 ): Promise<() => Promise<void>> {
+  let warned = false
   // providerID scoping per installed d.ts ModelHookOptions
   // (dist/promise/registration.d.ts): the hooks only fire for the kiro
   // provider. The isKiroPackage guard stays as defense in depth.
@@ -173,13 +180,24 @@ export async function registerAisdkHook(
       // event.options and injects `fetch`; only the allowlisted subset plus
       // the constant clientInfo may configure a provider, and the key derives
       // from that same merged object.
-      const settings = { ...sanitizeSettings(event.options), clientInfo: CLIENT_INFO }
+      const { engine, agent, ...sanitized } = sanitizeSettings(event.options)
+      if (!warned && ((engine ?? options.engine) !== options.engine || (agent ?? options.agent) !== options.agent)) {
+        warned = true
+        console.error("[opencode-kiro] ignoring engine/agent from provider or model settings; set them in the plugin options")
+      }
+      const settings = { ...sanitized, agent: options.agent, clientInfo: CLIENT_INFO,
+        ...(options.engine === undefined ? {} : { engine: options.engine }) }
       const key = stableSettingsKey(settings)
       let sdk = key === undefined ? undefined : resources.cache.get(key)
       if (sdk === undefined) {
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
-        sdk = createKiroAcp(settings as KiroACPProviderSettings)
+        sdk = createKiroAcp(settings as ProviderSettings)
         resources.ownedSdks.add(sdk)
+        const cancellable = sdk as KiroACPProvider & { onToolCallCancelled?: (listener: (callId: string) => void) => () => void }
+        if (typeof cancellable.onToolCallCancelled === "function") {
+          const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
+          resources.disposeHooks.push(async () => { unsubscribe() })
+        }
         if (key !== undefined) resources.cache.set(key, sdk)
       }
 
@@ -204,12 +222,18 @@ export async function registerAisdkHook(
         // (override, then per-model, then provider-level) handles the
         // settings-level efforts, so no further fallback is needed here.
         const effort = typeof event.options.effort === "string" ? event.options.effort : undefined
-        const overrides =
-          effort === undefined ? undefined : ({ effort } satisfies Pick<KiroACPModelOverrides, "effort">)
+        // Read the host limit before model creation; invalid/unknown values preserve the SDK's window default.
+        const window = event.model.limit?.context
+        const contextWindow = typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined
+        const overrides: KiroACPModelOverrides | undefined = effort === undefined && contextWindow === undefined ? undefined : {
+          ...(effort === undefined ? {} : { effort }),
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+        }
         // String(...) coercion local to this module on purpose: the branded
         // Model.ID reads as a plain string at runtime, and discovery.ts's
         // asString helper is private (non-exported).
-        event.language = (event.sdk as KiroACPProvider).languageModel(String(event.model.modelID), overrides)
+        const provider = event.sdk as KiroACPProvider
+        event.language = observeEngineModel(provider.languageModel(String(event.model.modelID), overrides), provider, reportEngine)
       },
       { providerID: KIRO_PROVIDER_ID },
     )

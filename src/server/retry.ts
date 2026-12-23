@@ -30,6 +30,31 @@ const NOT_LOGGED_IN_PHRASES: readonly string[] = [
   "does not appear logged in",
 ]
 
+const MODE_ERROR_MESSAGE = "Kiro did not activate the configured agent mode"
+
+/** Read the SDK's stable refusal prefix before retry; unrelated failures retain the host decision. */
+export function isEngineRefusal(message: string): boolean {
+  return message.includes("Kiro v3 unavailable:") || message.includes("Kiro v2 unavailable:") ||
+    message.includes("No supported Kiro engine:")
+}
+
+const POLICY_CAUSES = new Set([
+  "session mode mismatch", "config mode mismatch", "inline agent not found", "agent mode changed",
+  "foreign mode selection refused", "malformed mode notification", "malformed config notification",
+  "session configuration budget exceeded", "malformed session update", "malformed security notification",
+  "malformed own bridge status", "malformed tools notification", "foreign tool tag", "foreign tool permission requested", "unknown tool tag source",
+  "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
+])
+
+function isPolicyRefusal(message: string): boolean {
+  // Read the stable SDK budget prefix before retry; exhaustion must not start another host attempt.
+  if (message.includes("Session recovery limit exceeded")) return true
+  const index = message.indexOf(MODE_ERROR_MESSAGE)
+  if (index < 0) return false
+  const suffix = message.slice(index + MODE_ERROR_MESSAGE.length).trim()
+  return suffix.startsWith(": ") && POLICY_CAUSES.has(suffix.slice(2))
+}
+
 /** structural mirror of the host's SessionError.Error (type, message, status) */
 export interface RetryError {
   readonly type: string
@@ -109,8 +134,13 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
   return {
     async decide(input: RetryInput): Promise<void> {
       try {
+        const error = input.error
+        if (typeof error?.message === "string" && (isPolicyRefusal(error.message) || isEngineRefusal(error.message))) {
+          input.decision = { retry: false }
+          return
+        }
         const match = await resolveMatcher()
-        if (match(input.error)) input.decision = { retry: false }
+        if (match(error)) input.decision = { retry: false }
       } catch (error) {
         // the matcher itself failed on this value: leave the host's decision
         console.error(`${LOG_PREFIX} retry guard could not classify the error: ${describeError(error)}`)

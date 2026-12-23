@@ -15,7 +15,8 @@ The plugin supplies:
   with a minimal self-registration fallback when models.dev supplies no Kiro models
 - **Provider ownership**: an AISDK hook constructs the provider from
   [`kiro-acp-ai-provider`](https://www.npmjs.com/package/kiro-acp-ai-provider) with the
-  right options (`cwd`, `agent`, `trustAllTools`, `mcpTimeout`, `stall`, `contextWindows`)
+  right options (`cwd`, `agent`, `mcpTimeout`, `stall`) and per-model
+  context-window overrides
 - **TUI credits display**: a live Kiro credits box in the sidebar and a compact
   credits chip in the prompt footer row beside the host cost/context display, both
   styled with the host's active theme tokens - discovered from the package's `./tui`
@@ -103,8 +104,9 @@ directory; omit the `options` object entirely to get the defaults.
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
-| `mcpTimeout` | number | `45` | MCP tool-call timeout, in **minutes** |
+| `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
 | `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. Discovery triggered by login/credential events still runs. |
+| `engine` | `"v2"` or `"v3"` | SDK default | Only in releases after 0.5.2. Omit to use the SDK default (v3 with automatic v2 fallback in SDK 4.0.0). Explicit choices are forwarded even without discovery; invalid values produce one diagnostic and are ignored as unset. See [Engines](#engines). |
 | `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
@@ -137,9 +139,63 @@ one is kept, and an object with nothing valid left counts as omitted (defaults a
 > installs also receive options. Bundled or built-in plugin loads receive `{}`, so
 > **the defaults always apply there** regardless of what you write in `options`.
 
+`engine` and `agent` are read only from these plugin options. Values for them in the
+Kiro provider or model settings are ignored, with one log line.
+
 There is **no `cwd` option**. The working directory handed to kiro-cli is derived
 automatically from the OpenCode location the plugin is set up for, once per location;
 a user-supplied path could only be less accurate.
+
+### Engines
+
+The `engine` option exists only in releases after 0.5.2.
+
+**Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
+SDK 4.0.0 provides engine selection, automatic fallback, engine display and
+Kiro-originated tool cancellation, with the v3 default,
+`getClient().getEngineStatus()` and `onToolCallCancelled()`.
+
+v2 is Kiro's previous engine, which no longer receives new features. The SDK keeps
+it as a fallback for kiro-cli installations that cannot run v3.
+
+- **Unset means the SDK default: v3.** The plugin does not force an engine when
+  `engine` is omitted. Startup checks compatibility without sending a prompt.
+- **Automatic fallback:** when the installed kiro-cli cannot run v3 safely, the
+  SDK selects v2 and warns once per process with the cause. It never switches
+  engines mid-conversation. Model discovery uses the resolved engine, not an
+  assumption about the default.
+- **`"engine": "v2"`** forces v2. **`"engine": "v3"`** forces v3 and refuses
+  startup with the named cause if v3 cannot run; an explicit v3 never silently
+  falls back. Compatibility refusals and agent-mode policy errors are not retried.
+- **Engine display:** after successful startup the server logs
+  `[opencode-kiro] active engine: v3 (default)`, or the actual engine and fallback
+  reason. The TUI shows an informational toast such as `Engine v3 (default)`;
+  fallback is a warning such as `Engine v2 (default); fallback: <cause>`. A normal
+  toast lasts 5 seconds, a fallback warning 10 seconds, and unchanged status is
+  not repeated. This is not a permanent status line or a transcript message;
+  the full reason remains in the server log. With discovery disabled, status is
+  reported after the first request that starts the provider's main client.
+
+Engine notices use read-only RPC and never reload integration or provider
+definitions. With the status-capable SDK, the plugin binds its provider route and
+settings before discovery, so an already listed catalog model does not wait for
+the engine probe or model-listing result to become routable. Discovery enriches
+that catalog separately. Older SDKs retain their existing discovery behavior.
+
+The plugin does not pass `trustAllTools` on either engine. With SDK 4.0.0,
+the configured agent uses the SDK's own-bridge one-time approval policy, including
+when the default falls back to v2. The flag is unnecessary with an agent on v2 and
+has no effect on v3, so omitting it avoids the v3 ignored-option warning.
+
+To force v2, replace `<version>` with a release newer than 0.5.2:
+
+```json
+{
+  "plugins": [
+    { "package": "opencode-kiro@<version>", "options": { "engine": "v2" } }
+  ]
+}
+```
 
 ### Slow responses
 
@@ -192,6 +248,15 @@ an interrupted turn may keep running in Kiro.
 
 When you interrupt a session, the plugin stops the open Kiro turn of that session,
 including a subagent session. Other sessions keep running.
+
+In the other direction, `onToolCallCancelled(callId)` from the SDK
+interrupts the OpenCode session running that exact tool call. OpenCode exposes a
+session interrupt, not a per-call stop, so other work in the same run can also be
+stopped. A cancellation received before tool dispatch refuses that call while its
+ID is retained (the newest 1024 early cancellations). Missing host hooks or the
+interrupt API are logged; the SDK still releases its bridge, but the plugin cannot
+guarantee that host work stops. Interruption is cooperative: a tool that ignores
+its abort signal may leave external work running.
 
 ### Disabling
 
@@ -405,9 +470,9 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   from `kiro-acp-ai-provider` with the plugin-supplied settings (identifying itself to
   kiro-cli as `opencode-kiro`) and sets it as the event's SDK, so the Kiro provider is
   always plugin-owned; one instance is cached per distinct settings and shared across
-  effort variants. The `language` hook applies the selected effort per request. The
-  settings relay each model's context window into the SDK's `contextWindows` map keyed
-  by model ID.
+  effort variants. The `language` hook applies each model's positive context limit
+  and selected effort as per-model overrides, so discovery cannot split the provider
+  cache by changing a context-window map.
 - **Effort carrier (`settings.effort`)**: OpenCode overlays the
   selected variant's `settings` onto the model's `settings` and hands them to the
   plugin's `aisdk` hooks as `event.options`; the `language` hook reads

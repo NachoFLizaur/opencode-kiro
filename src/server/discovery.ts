@@ -12,8 +12,10 @@
 // with bounded backoff while the connection stays active.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Integration, Model, Plugin } from "@opencode/plugin"
-import type { KiroACPProviderSettings, ModelWithEfforts } from "kiro-acp-ai-provider"
+import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
+import { resolveDiscoveryEngine, supportsEngineStatus, type EngineStatus } from "./engine.js"
+import { isEngineRefusal } from "./retry.js"
 
 // the provider is resolved via `Provider.Info.package` (normalized to the
 // package name for the SDK event).
@@ -36,8 +38,8 @@ function asString(value: unknown): string {
 }
 
 // resolved plugin options (defaults applied by src/server.ts `resolveOptions`).
-// Exactly four keys — `trustAllTools` stays hardcoded and `cwd` is not an
-// option by design: the per-location `integration.list().location.directory`
+// Configured-agent permissions belong to the SDK, without blanket tool trust.
+// `cwd` is not an option: the per-location `integration.list().location.directory`
 // derivation is strictly better than a user-supplied path.
 //
 // `stall` mirrors the SDK's `KiroACPProviderSettings.stall` (stall watchdog:
@@ -49,6 +51,7 @@ export interface KiroPluginOptions {
   agent: string
   mcpTimeout: number
   discover: boolean
+  engine?: "v2" | "v3"
   stall?: NonNullable<KiroACPProviderSettings["stall"]>
 }
 
@@ -65,6 +68,8 @@ export interface KiroPluginOptions {
 export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
+  reportEngine?: (status: EngineStatus) => void
+  routeBeforeDiscovery?: boolean
   snapshot: readonly ModelWithEfforts[] | undefined
   generation: number
   inflight: Promise<void> | undefined
@@ -162,21 +167,21 @@ function applyEfforts(model: MutableModel, runtimeModel: ModelWithEfforts): void
 }
 
 // synchronous provider transform body. Reads only the captured snapshot:
-// - empty/undefined snapshot -> provider left untouched (fail open)
+// - empty/undefined snapshot -> catalog left untouched (fail open)
 // - rich models.dev Kiro entry -> exact case-sensitive intersection of source
 //   `Model.Info.modelID` against runtime `modelId`, metadata preserved
 // - no rich entry -> minimal self-registration of only runtime-returned models
 // Provider settings carry the deterministic SDK factory inputs that become
-// `event.options` for the aisdk hooks; `contextWindows` is keyed by the API
-// model ID (`Model.Info.modelID`), not the catalog key. `agent`, `mcpTimeout`
-// and (when configured) `stall` come from the resolved plugin options; all
-// three keys are on the sdk hook's SETTINGS_ALLOWLIST (src/server/aisdk.ts),
+// `event.options` for the aisdk hooks,
 // so custom values reach `createKiroAcp` through provider -> host overlay ->
 // `event.options` unchanged. `stall` is omitted when unset so the SDK
 // defaults apply.
 export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoveryState): void {
   const snapshot = state.snapshot
-  if (snapshot === undefined || snapshot.length === 0) return
+  if (snapshot === undefined || snapshot.length === 0) {
+    if (state.routeBeforeDiscovery || state.options.engine !== undefined) applyProviderSettings(editor, state)
+    return
+  }
 
   const runtime = new Map(snapshot.map((model) => [model.modelId, model]))
 
@@ -185,8 +190,6 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
   // Record models are read-only; mutations go through `models.update/remove`.
   const record: ProviderRecord = editor.get(KIRO_PROVIDER_ID)
   const rich = record !== undefined && record.models.size > 0
-
-  const contextWindows: Record<string, number> = {}
 
   if (rich) {
     // snapshot the entries first: removal mutates the underlying map
@@ -198,7 +201,6 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
       }
       editor.models.update(KIRO_PROVIDER_ID, catalogKey, (model) => {
         applyEfforts(model, runtimeModel)
-        if (model.limit.context > 0) contextWindows[asString(model.modelID)] = model.limit.context
       })
     }
   } else {
@@ -209,23 +211,29 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
         model.name = runtimeModel.name || runtimeModel.modelId
         model.modelID = runtimeModel.modelId as Model.ID
         applyEfforts(model, runtimeModel)
-        if (model.limit.context > 0) contextWindows[asString(model.modelID)] = model.limit.context
       })
     }
   }
 
+  applyProviderSettings(editor, state)
+}
+
+function applyProviderSettings(
+  editor: ProviderEditor,
+  state: DiscoveryState,
+): void {
   editor.update(KIRO_PROVIDER_ID, (provider: MutableProvider) => {
+    const { contextWindows: _windowMap, trustAllTools: _blanketTrust, ...settings } = provider.settings ?? {}
     provider.name = KIRO_INTEGRATION_NAME
     provider.integrationID = KIRO_INTEGRATION_ID as Integration.ID
     provider.package = KIRO_PROVIDER_PACKAGE
     provider.settings = {
-      ...provider.settings,
+      ...settings,
       cwd: state.cwd,
       agent: state.options.agent,
-      trustAllTools: true, // intentionally not exposed as a plugin option
       mcpTimeout: state.options.mcpTimeout,
+      ...(state.options.engine !== undefined ? { engine: state.options.engine } : {}),
       ...(state.options.stall !== undefined ? { stall: state.options.stall } : {}),
-      contextWindows,
     }
   })
 }
@@ -235,7 +243,7 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
 //    retry, clear snapshot, bump generation (invalidates in-flight
 //    completions), reload
 // 2. coalesces onto an existing in-flight discovery
-// 3. runs `listModels({ cwd })` under a captured generation token, bounded by
+// 3. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
 //    DISCOVERY_TIMEOUT_MS
 // 4. validates unique case-sensitive modelIds; duplicates/exceptions → keep
 //    previous snapshot, no reload of partial data (fail open)
@@ -301,13 +309,22 @@ export function createDiscover(
   async function runDiscovery(gen: number, attempt: number): Promise<void> {
     try {
       const { listModels } = await import("kiro-acp-ai-provider")
-      const probe = listModels({ cwd: state.cwd })
+      const probe = (async () => {
+        const resolved = state.options.engine === undefined ? await resolveDiscoveryEngine(state.cwd) : undefined
+        if (resolved && gen === state.generation) state.reportEngine?.(resolved)
+        const engine = state.options.engine ?? resolved?.engine
+        const options = {
+          cwd: state.cwd,
+          ...(engine === undefined ? {} : { engine }),
+        } satisfies ListModelsOptions
+        return listModels(options)
+      })()
       const discovered = await Promise.race([probe, probeDeadline(gen, probe)])
       await publish(gen, discovered)
     } catch (error) {
       // superseded mid-flight: the outcome no longer matters, stay silent
       if (gen !== state.generation) return
-      const delay: number | undefined = RETRY_BACKOFF_MS[attempt]
+      const delay: number | undefined = isEngineRefusal(describeError(error)) ? undefined : RETRY_BACKOFF_MS[attempt]
       const next =
         delay === undefined ? "giving up until the next credential change" : `retrying in ${delay / 1000}s`
       console.error(
@@ -436,6 +453,7 @@ export async function registerDiscovery(
   context: Plugin.Context,
   resources: DiscoveryResources,
   options: KiroPluginOptions,
+  reportEngine?: (status: EngineStatus) => void,
 ): Promise<() => Promise<void>> {
   // per-location cwd from a public location-bearing response — never
   // process.cwd() at module load, and never a plugin option
@@ -443,6 +461,8 @@ export async function registerDiscovery(
   const state: DiscoveryState = {
     cwd: location.directory,
     options,
+    reportEngine,
+    routeBeforeDiscovery: await supportsEngineStatus(),
     snapshot: undefined,
     generation: 0,
     inflight: undefined,

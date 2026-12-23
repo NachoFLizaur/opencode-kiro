@@ -923,7 +923,7 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     await cleanup()
   })
 
-  test("provider settings contextWindows are keyed by API modelID with positive values only", async () => {
+  test("provider settings omit window maps while model limits stay attached to API models", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([runtime("claude-sonnet-4.6"), runtime("zero-limit")])
@@ -939,7 +939,9 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     h.providerTransform(provider.editor)
 
     const settings = provider.providers.get("kiro")!.provider.settings!
-    expect(settings.contextWindows).toEqual({ "claude-sonnet-4.6": 200_000 })
+    expect(settings).not.toHaveProperty("contextWindows")
+    expect(provider.providers.get("kiro")!.models.get("sonnet-alias")!.limit.context).toBe(200_000)
+    expect(provider.providers.get("kiro")!.models.get("zero-alias")!.limit.context).toBe(0)
     await cleanup()
   })
 })
@@ -1051,8 +1053,8 @@ describe("discovery: provider editor contract", () => {
         ...Provider.Info.empty(Provider.ID.make("kiro")),
         name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
         settings: {
-          retained: true, cwd: h.directory, agent: "custom", trustAllTools: true, mcpTimeout: 12,
-          ...(stall ? { stall } : {}), contextWindows: { "runtime-a": 200_000 },
+          retained: true, cwd: h.directory, agent: "custom", mcpTimeout: 12,
+          ...(stall ? { stall } : {}),
         },
       })
       expect(h.raw.provider.reload).toHaveBeenCalledTimes(1)
@@ -1094,13 +1096,11 @@ describe("discovery: provider editor contract", () => {
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-b")),
       modelID: "model-b", name: "model-b",
     })
-    const defaultContext = Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-a")).limit.context
     expect(record.provider).toEqual({
       ...Provider.Info.empty(Provider.ID.make("kiro")),
       name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
       settings: {
-        cwd: h.directory, agent: "opencode", trustAllTools: true, mcpTimeout: 45,
-        contextWindows: { "model-a": defaultContext, "model-b": defaultContext },
+        cwd: h.directory, agent: "opencode", mcpTimeout: 45,
       },
     })
     await cleanup()
@@ -1992,10 +1992,8 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     expect(Object.keys(arg).sort()).toEqual([
       "agent",
       "clientInfo",
-      "contextWindows",
       "cwd",
       "mcpTimeout",
-      "trustAllTools",
     ])
 
     await cleanup()
@@ -2051,8 +2049,8 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
 
     // the key must still discriminate real config differences
     const base = { cwd: "/same", agent: "opencode" }
-    await h.sdkHook(sdkEvent({ ...base, contextWindows: { m: 100_000 }, fetch: () => {} }))
-    await h.sdkHook(sdkEvent({ ...base, contextWindows: { m: 200_000 }, fetch: () => {} }))
+    await h.sdkHook(sdkEvent({ ...base, mcpTimeout: 10, fetch: () => {} }))
+    await h.sdkHook(sdkEvent({ ...base, mcpTimeout: 20, fetch: () => {} }))
 
     expect(mockCreateKiroAcp).toHaveBeenCalledTimes(2)
     expect(sdkInstances).toHaveLength(2)
@@ -2117,7 +2115,7 @@ describe("plugin options", () => {
     expect(mockListModels).toHaveBeenCalledTimes(1)
     // catalog settings carry the documented defaults
     expect(record.provider.settings).toMatchObject({ agent: "opencode", mcpTimeout: 45 })
-    expect(record.provider.settings!.trustAllTools).toBe(true)
+    expect(record.provider.settings).not.toHaveProperty("trustAllTools")
 
     await cleanup()
   })
@@ -2128,7 +2126,7 @@ describe("plugin options", () => {
 
     // catalog side
     expect(record.provider.settings).toMatchObject({ agent: "custom", mcpTimeout: 90 })
-    expect(record.provider.settings!.trustAllTools).toBe(true) // never an option
+    expect(record.provider.settings).not.toHaveProperty("trustAllTools")
 
     // host side: provider.settings → prepareOptions spread (+ injected fetch)
     // → sdk hook → allowlist (both keys allowlisted) → createKiroAcp
@@ -2278,7 +2276,7 @@ describe("plugin options", () => {
     expect("stall" in record.provider.settings!).toBe(false)
     const settings = await factorySettings(h, record.provider.settings!)
     expect("stall" in settings).toBe(false)
-    expect(Object.keys(settings).sort()).toEqual(["agent", "clientInfo", "contextWindows", "cwd", "mcpTimeout", "trustAllTools"])
+    expect(Object.keys(settings).sort()).toEqual(["agent", "clientInfo", "cwd", "mcpTimeout"])
 
     await cleanup()
   })

@@ -1,0 +1,115 @@
+import type { Plugin } from "@opencode/plugin"
+import type { KiroACPProvider } from "kiro-acp-ai-provider"
+import { afterEach, expect, test, vi } from "vitest"
+import { createKiroAcp, listModels } from "kiro-acp-ai-provider"
+import { createAisdkResources } from "../src/server/aisdk"
+import { registerToolCancellation } from "../src/server/tool-cancellation"
+import { setupServer } from "./helpers/server-harness"
+
+vi.mock("kiro-acp-ai-provider", () => ({ createKiroAcp: vi.fn(), listModels: vi.fn() }))
+afterEach(() => vi.restoreAllMocks())
+
+async function harness(interrupt = vi.fn(async (_input: { sessionID: string }) => ({ interrupted: true }))) {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const hooks = new Map<string, (event: { id: string; sessionID: string }) => Promise<void>>()
+  const dispose = vi.fn(async () => {})
+  const resources = createAisdkResources()
+  const cleanup = await registerToolCancellation({ session: { interrupt }, tool: {
+    hook: async (name: string, callback: (event: { id: string; sessionID: string }) => Promise<void>) => {
+      hooks.set(name, callback); return { dispose }
+    },
+  } } as unknown as Plugin.Context, resources)
+  return { resources, hooks, cleanup, interrupt, dispose }
+}
+
+test.each(["parent", "child"])("interrupts the exact %s session owning a cancelled running call", async (sessionID) => {
+  const h = await harness()
+  await h.hooks.get("execute.before")!({ id: "call-a", sessionID })
+  await h.hooks.get("execute.before")!({ id: "call-b", sessionID: "other" })
+  h.resources.toolCancelled!("call-a")
+  await Promise.resolve()
+  expect(h.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID })
+  await h.cleanup()
+  expect(h.resources.toolCancelled).toBeUndefined()
+  expect(h.dispose).toHaveBeenCalledTimes(2)
+})
+
+test("a completed call or unknown id cannot interrupt an unrelated running session", async () => {
+  const h = await harness()
+  await h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })
+  await h.hooks.get("execute.after")!({ id: "call-a", sessionID: "parent" })
+  h.resources.toolCancelled!("call-a")
+  h.resources.toolCancelled!("unknown")
+  expect(h.interrupt).not.toHaveBeenCalled()
+  await h.cleanup()
+})
+
+test("a cancellation before host dispatch refuses execution rather than starting the tool", async () => {
+  const h = await harness()
+  h.resources.toolCancelled!("call-a")
+  await expect(h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })).rejects.toThrow("cancelled this tool call")
+  expect(h.interrupt).not.toHaveBeenCalled()
+  await h.cleanup()
+})
+
+test("interrupt failures are logged without unhandled rejections", async () => {
+  const h = await harness(vi.fn(async () => { throw new Error("host unavailable") }))
+  await h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })
+  h.resources.toolCancelled!("call-a")
+  for (let i = 0; i < 5; i++) await Promise.resolve()
+  expect(console.error).toHaveBeenCalledWith("[opencode-kiro] host tool cancellation failed", expect.any(Error))
+  await h.cleanup()
+})
+
+test("subscribes once per owned provider and unsubscribes on cleanup", async () => {
+  const unsubscribe = vi.fn()
+  const subscribe = vi.fn(() => unsubscribe)
+  vi.mocked(createKiroAcp).mockReset().mockReturnValue({ onToolCallCancelled: subscribe, shutdown: vi.fn(async () => {}) } as unknown as KiroACPProvider)
+  vi.mocked(listModels).mockResolvedValue([])
+  const server = await setupServer({ discover: false })
+  await server.sdk({})
+  await server.sdk({})
+  expect(subscribe).toHaveBeenCalledOnce()
+  await server.cleanup()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+})
+
+test("parallel cancellations issue one interrupt while the session interrupt is pending", async () => {
+  let complete!: (value: { interrupted: boolean }) => void
+  const h = await harness(vi.fn(() => new Promise((resolve) => { complete = resolve })))
+  for (const id of ["call-a", "call-b"]) await h.hooks.get("execute.before")!({ id, sessionID: "parent" })
+  h.resources.toolCancelled!("call-a")
+  h.resources.toolCancelled!("call-b")
+  await Promise.resolve()
+  expect(h.interrupt).toHaveBeenCalledExactlyOnceWith({ sessionID: "parent" })
+  complete({ interrupted: true })
+  await h.cleanup()
+})
+
+test("a retired call cannot interrupt a later execution when cancellation is repeated", async () => {
+  const h = await harness()
+  await h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })
+  h.resources.toolCancelled!("call-a")
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  h.resources.toolCancelled!("call-a")
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  expect(h.interrupt).toHaveBeenCalledOnce()
+  await h.cleanup()
+})
+
+test("early cancellation retains exactly the newest 1024 call ids", async () => {
+  const h = await harness()
+  for (let i = 0; i <= 1024; i++) h.resources.toolCancelled!(`early-${i}`)
+  await expect(h.hooks.get("execute.before")!({ id: "early-0", sessionID: "parent" })).resolves.toBeUndefined()
+  await expect(h.hooks.get("execute.before")!({ id: "early-1", sessionID: "parent" })).rejects.toThrow("cancelled")
+  await expect(h.hooks.get("execute.before")!({ id: "early-1024", sessionID: "parent" })).rejects.toThrow("cancelled")
+  await h.cleanup()
+})
+
+test("cleanup suppresses an interrupt queued before disposal", async () => {
+  const h = await harness()
+  await h.hooks.get("execute.before")!({ id: "call-a", sessionID: "parent" })
+  h.resources.toolCancelled!("call-a")
+  await h.cleanup()
+  expect(h.interrupt).not.toHaveBeenCalled()
+})
