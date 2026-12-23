@@ -3,7 +3,7 @@
 // `prompt.footer.status` (compact chip with the same total + unit, after the host's status
 // content). Credits come from durable messages via `context.data.session.message.list` plus a
 // transient store fed by `session.text.ended` and `session.reasoning.ended` events: the host's
-// live reducer drops `event.data.state` for text-only responses, so the transient store is a
+// live reducer drops their `native` or `state` for text-only responses, so the transient store is a
 // live overlay and the durable value wins on reconcile. `context.data.session.message.sync` is
 // never forced.
 //

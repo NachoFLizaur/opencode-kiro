@@ -473,16 +473,16 @@ Both are additive `append` claims — they compose with the host's built-in cont
 never replace it — and both pick up the active theme's text tokens (feature-detected;
 with no theme they fall back to default terminal styling). They render only for
 sessions that carry Kiro credit data; other sessions are unchanged. The credits value
-and unit come from the provider state the host persists on each message part
-(`part.state.credits` / `part.state.creditsUnit`); nothing is hardcoded client-side.
+and unit come from the provider data the host persists on each message part
+(`part.native` since OpenCode 2.1, `part.state` on 2.0.x); nothing is hardcoded client-side.
 The only configuration needed is the single `plugins` entry from
 [Install](#install-and-configure) - the host discovers the TUI half from `./tui`.
 
 Durable credits are read straight from host message state (the host persists provider
-state on text end). While a turn is still streaming,
+data on text end). While a turn is still streaming,
 credits for just-ended text are picked up live through a transient overlay that works
-around a host reducer bug at the pinned snapshot (the live event path still drops
-provider state); once durable state arrives it is authoritative and nothing is
+around a host reducer bug (the live event path still drops provider data, also in
+OpenCode 2.6.7); once durable state arrives it is authoritative and nothing is
 double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 
 ## Known limitations
@@ -495,8 +495,8 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   or the compaction summary, so the following turns can miss context. This is a
   known, pre-existing issue with a fix planned for a later release.
 - **Live text credits use a transient overlay.** The durable credits path is fixed
-  upstream, but the live `session.text.ended` reducer still drops provider state at
-  the tested SHA, so in-turn updates come from the plugin's transient overlay
+  upstream, but the live `session.text.ended` reducer still drops provider data, also
+  in OpenCode 2.6.7, so in-turn updates come from the plugin's transient overlay
   (durable state always wins on reconcile). See
   [Credits in the TUI](#credits-in-the-tui) and [CHANGELOG.md](./CHANGELOG.md).
 - **Credits render in the TUI only.** Every other cost surface (ACP clients, web,
@@ -547,8 +547,8 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   session affinity, isolates tool-less utility calls on an ephemeral session, detects
   prompt-history divergence, and starts a fresh kiro session when needed.
 - **Credits state**: the SDK reports `credits` / `creditsUnit` in each turn's provider
-  metadata; OpenCode persists them key-unwrapped on message part state
-  (`part.state.credits`, `part.state.creditsUnit`), and the TUI plugin sums them per
+  metadata; OpenCode persists them key-unwrapped on message parts (`part.native`, or
+  `part.state` on 2.0.x), and the TUI plugin sums them per
   assistant message (deduped across parts).
 - **Stall notice and metadata**: the SDK emits the live transcript notice as a
   reasoning fragment, with a short reason in its closing line when available (see
