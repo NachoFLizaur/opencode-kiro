@@ -41,7 +41,7 @@ Changes to models and discovery must keep these rules:
 - The account's list from `listModels` is authoritative. Models it does not contain are removed, unknown ones are added, and IDs match exactly, including case. A successful empty list removes every model.
 - A failed check or a list with duplicate IDs keeps the last good list.
 - Known models keep their bundled limits and metadata. A nonempty `runtimeEfforts` replaces the bundled effort variants in its order; an empty one keeps them. `baselineEffort`, when present, becomes the model's default effort.
-- Only the newest check may publish. A result that arrives after a logout, an account change or a newer check is dropped.
+- Only the newest check may publish. A result that arrives after a logout, a connection change or a newer check is dropped.
 - Use the provider editor for changes, not a model-domain transform. OpenCode's own variant map (`packages/core/src/variant.ts`) has no Kiro or generic `aisdk:` entry, so effort variants come from this plugin.
 
 Add a focused test next to the existing ones for each change.

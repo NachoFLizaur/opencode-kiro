@@ -11,7 +11,8 @@ export type StartupUpdate = StartupState | { kind: "account"; key: string | unde
 /** Refusal texts shared with the retry guard, which must recognize every one of them. */
 export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; this message was not sent."
 export const STARTUP_CANCELLED = "Kiro startup was cancelled"
-export const ACCOUNT_CHANGED = "Kiro account changed during startup; retry this message."
+export const ACCOUNT_CHANGED =
+  "The Kiro connection selected in OpenCode changed during startup; send this message again."
 export const STARTUP_CHECK_FAILED = "Kiro startup check failed; this message was not sent:"
 export const MODEL_UNAVAILABLE = "is not available for the connected account after discovery."
 

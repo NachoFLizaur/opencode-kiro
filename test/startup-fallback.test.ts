@@ -109,7 +109,7 @@ test("an account change clears the previous account's transient-reply fallback",
   await flush()
   server.raw.integration.connection.active.mockResolvedValue({ type: "credential", id: "after", label: "After", method: "oauth" })
   server.credentialChanged()
-  await expect(cancelled).resolves.toMatchObject({ message: "Kiro account changed during startup; retry this message." })
+  await expect(cancelled).resolves.toMatchObject({ message: "The Kiro connection selected in OpenCode changed during startup; send this message again." })
   const next = await reader(server, "new account without a reply")
   const outcome = next.read().then(() => undefined, (error: Error) => error.message)
   await vi.advanceTimersByTimeAsync(60_000)
@@ -129,7 +129,7 @@ test("an account switch without a credential event refuses the deadline fallback
   expect(probes).toHaveLength(2)
   server.raw.integration.connection.active.mockResolvedValue({ type: "credential", id: "after", label: "After", method: "oauth" })
   await vi.advanceTimersByTimeAsync(55_000)
-  expect(await outcome).toBe("Kiro account changed during startup; retry this message.")
+  expect(await outcome).toBe("The Kiro connection selected in OpenCode changed during startup; send this message again.")
   expect(calls).toEqual([])
 })
 

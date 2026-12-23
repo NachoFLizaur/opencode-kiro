@@ -268,7 +268,7 @@ test("the missing-CLI text inside another failure does not skip a failed discove
   expect(await waiting).toBe("answered")
 })
 
-const CHANGED = "Kiro account changed during startup; retry this message."
+const CHANGED = "The Kiro connection selected in OpenCode changed during startup; send this message again."
 
 /** One message of account "old" with its own environment, held in its account check. */
 async function heldCheck() {

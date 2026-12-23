@@ -321,6 +321,13 @@ If the flow times out, authenticate directly with kiro-cli (`kiro-cli login`) an
 kiro-cli owns credential storage and refresh — OpenCode never stores real AWS tokens,
 and the plugin implements no refresh callback.
 
+### Using another Kiro account
+
+kiro-cli has a single login, and every message uses it. Choosing another Kiro account in
+OpenCode does not change that login. To switch, run `kiro-cli logout` and `kiro-cli login`,
+restart OpenCode, and send the message again. Without a restart, the model list may still
+be the old account's, and a Kiro process that is already running may keep the old login.
+
 ### Logged out of Kiro CLI
 
 If you run `kiro-cli logout` while OpenCode is open, the plugin checks kiro-cli's login
@@ -375,17 +382,18 @@ replaces it. `opencode run` shows it only in the server log. Interrupting a wait
 - **A message waits up to 60 seconds.** Without any answer from Kiro by then, it fails
   and is not sent. If a check failed for a temporary reason in the meantime, the message
   is sent without a model list and Kiro checks the model. Before that, the plugin checks
-  once more that the account is the same, which can add up to 5 seconds.
+  once more that the same Kiro connection is selected, which can add up to 5 seconds.
 - **Final failures end the wait at once.** kiro-cli is missing or logged out, or the
   engine cannot run: all waiting messages fail with that cause. The next message starts
   a fresh check, so a login or install in a terminal works without `/connect`. If only
   kiro-cli is missing, messages of a provider with its own `env` setting are still sent.
-- **Switching the Kiro account rejects waiting messages** with
-  `Kiro account changed during startup; retry this message.` The old account's models
-  are removed right away.
+- **Selecting another Kiro connection in OpenCode rejects waiting messages** with
+  `The Kiro connection selected in OpenCode changed during startup; send this message again.`
+  The model list is dropped at once; the bundled models fill in until the new list arrives.
+  This does not change the Kiro account; see [Using another Kiro account](#using-another-kiro-account).
 - **A model missing from your account's list** fails by name.
 
-Once a list is known, later checks do not pause messages, unless the account changes or
+Once a list is known, later checks do not pause messages, unless the connection changes or
 a check ends in a final failure. `discover: false` skips only the check at startup, so
 the first messages do not wait. A later login or credential change still starts a check,
 and messages may wait for it.
@@ -406,8 +414,8 @@ another attempt cannot help:
 - Kiro did not activate the configured agent safely, or a session reached its recovery limit
 - Kiro does not know the model ID
 - the conversation is too large to send to Kiro again
-- the message was refused while waiting: timeout, failed login check, shutdown, account
-  change, or a model your account does not have
+- the message was refused while waiting: timeout, failed login check, shutdown,
+  another selected connection, or a model your account does not have
 
 For every other error, OpenCode decides.
 

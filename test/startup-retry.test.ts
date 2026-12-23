@@ -4,7 +4,7 @@ import { createRetryGuard, type RetryInput } from "../src/server/retry"
 test.each([
   "Kiro did not become ready within 60 seconds; this message was not sent. Check Kiro sign-in and engine availability, then retry.",
   'Kiro model "grok-4.7" is not available for the connected account after discovery.',
-  "Kiro account changed during startup; retry this message.",
+  "The Kiro connection selected in OpenCode changed during startup; send this message again.",
   "Kiro startup was cancelled",
   "Kiro startup check failed; this message was not sent: database is locked",
 ])("a settled local startup refusal is not replayed by host retries: %s", async (message) => {

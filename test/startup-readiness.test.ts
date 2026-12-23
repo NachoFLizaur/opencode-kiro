@@ -315,7 +315,7 @@ test("a connection read that outlives disposal starts no discovery", async () =>
 })
 
 const errorText = (result: Outcome | undefined) => String((result as { error?: unknown } | undefined)?.error)
-const CHANGED = "Kiro account changed during startup; retry this message."
+const CHANGED = "The Kiro connection selected in OpenCode changed during startup; send this message again."
 
 test.each(["with", "without"])("an account switch during the reload does not release old messages (%s a credential event)", async (event) => {
   const server = await setupServer({}, "/project", undefined, account("old"))

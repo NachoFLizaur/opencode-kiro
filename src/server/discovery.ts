@@ -275,7 +275,7 @@ export function createDiscover(
   }
   const reload = async () => {
     try { await context.provider.reload() } catch (error) {
-      console.error(`${LOG_PREFIX} model reload after an account change failed: ${describeError(error)}`)
+      console.error(`${LOG_PREFIX} model reload after a connection change failed: ${describeError(error)}`)
     }
   }
   // apply one probe result: stale or duplicate-id results leave the previous

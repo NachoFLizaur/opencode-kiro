@@ -49,8 +49,8 @@ until the next release.
 - A `kiro` entry in a local model catalogue is replaced by the bundled models; its
   provider settings are kept.
 - The plugin no longer passes `trustAllTools`.
-- Switching the Kiro account removes the old account's models at once and rejects
-  messages that are still waiting.
+- Selecting another Kiro connection in OpenCode drops the model list at once and rejects
+  messages that are still waiting. It does not change the account kiro-cli is logged in to.
 
 ### Fixed
 

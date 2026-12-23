@@ -385,7 +385,7 @@ test("an account switch supersedes the old in-flight inventory instead of releas
   const oldInventory = discover
   const { language } = await request(server)
   const oldReader = (await language.doStream({ prompt: "old account" })).stream.getReader()
-  const oldOutcome = expect(oldReader.read()).rejects.toThrow("Kiro account changed during startup; retry this message.")
+  const oldOutcome = expect(oldReader.read()).rejects.toThrow("The Kiro connection selected in OpenCode changed during startup; send this message again.")
   server.raw.integration.connection.active.mockResolvedValue({ type: "credential", id: "new", label: "New", method: "oauth" } as unknown as { integrationID: string })
   server.credentialChanged()
   await oldOutcome
