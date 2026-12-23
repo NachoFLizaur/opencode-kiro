@@ -1,56 +1,97 @@
+import type { Plugin } from "@opencode/plugin/tui"
+import { createEffect, createMemo, createRoot, on, onCleanup } from "solid-js"
 import type { LogoutLocation } from "./logout.js"
 import { ENGINE_RPC } from "../engine-rpc.js"
+import { STARTUP_RPC } from "../startup-rpc.js"
 
-interface EngineContext {
-  readonly location?: LogoutLocation
-  readonly data?: { readonly location?: { default?(): LogoutLocation } }
-  readonly client?: { rpc?: (definition: typeof ENGINE_RPC) => {
-    status(input: object, options: { location?: LogoutLocation; signal: AbortSignal }): Promise<unknown>
-    events: { on(name: "changed", handler: (event: { data: unknown; location?: LogoutLocation }) => void, options: { signal: AbortSignal }): () => void }
-  } }
-  readonly ui: { readonly toast?: { show(options: { title: string; message: string; variant: "info" | "warning"; duration: number }): void } }
+interface Notice {
+  readonly message: string
+  readonly variant: "info" | "warning"
+  readonly duration: number
 }
 
-/** Accept only ready SDK status; malformed or old-SDK data never becomes an active-engine notice. */
-export function engineNotice(value: unknown): { message: string; variant: "info" | "warning" } | undefined {
+/** Only ready, validated SDK status becomes an engine notice. */
+export function engineNotice(value: unknown): Notice | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const status = value as Record<string, unknown>
   if (status.ready !== true || (status.engine !== "v2" && status.engine !== "v3") ||
     (status.selection !== "explicit" && status.selection !== "default")) return undefined
-  const fallback = typeof status.fallbackReason === "string" && status.fallbackReason ? status.fallbackReason : undefined
-  return { message: `Engine ${status.engine} (${status.selection})${fallback ? `; fallback: ${fallback}` : ""}`,
-    variant: fallback ? "warning" : "info" }
+  const message = `Engine ${status.engine} (${status.selection})`
+  return typeof status.fallbackReason === "string" && status.fallbackReason ?
+    { message: `${message}; fallback: ${status.fallbackReason}`, variant: "warning", duration: 10_000 } :
+    { message, variant: "info", duration: 5_000 }
 }
 
-/** Subscribe before reading status; notices never refresh routing, and abort/disposal suppress late responses. */
-export function createEngineWatcher(context: EngineContext) {
-  let disposed = false
-  let previous: string | undefined
-  let version = 0
+const locationKey = (location: LogoutLocation | undefined) =>
+  location && `${location.directory}\0${location.workspaceID ?? ""}`
+
+function watch(
+  context: Plugin.Context,
+  definition: typeof ENGINE_RPC | typeof STARTUP_RPC,
+  accept: (value: unknown, location: string) => void
+) {
+  const rpc = context.client.rpc(definition)
   const abort = new AbortController()
-  let unsubscribe: (() => void) | undefined
-  const show = (status: unknown): void => {
-    if (disposed) return
-    const notice = engineNotice(status)
-    if (!notice || previous === notice.message) return
-    previous = notice.message
-    context.ui.toast?.show({ title: "Kiro", ...notice, duration: notice.variant === "warning" ? 10_000 : 5_000 })
+  const active = () => locationKey(context.location)
+  // Events and queries take turns, so a reply counts only if nothing newer happened.
+  let turn = 0
+  const query = (): void => {
+    const current = ++turn
+    const location = active()
+    if (!context.location || !location) return
+    void rpc.status({}, { location: { directory: context.location.directory }, signal: abort.signal }).then((value) => {
+      if (current === turn) accept(value, location)
+    }).catch(() => {})
   }
-  if (typeof context.client?.rpc === "function" && typeof context.ui.toast?.show === "function") {
-    try {
-      const location = context.location ?? context.data?.location?.default?.()
-      const rpc = context.client.rpc(ENGINE_RPC)
-      unsubscribe = rpc.events.on("changed", (event) => {
-        if (!location || !event.location || event.location.directory !== location.directory ||
-          event.location.workspaceID !== location.workspaceID) return
-        version++
-        show(event.data)
-      }, { signal: abort.signal })
-      const queriedVersion = version
-      void rpc.status({}, { location, signal: abort.signal }).then((status) => {
-        if (version === queriedVersion) show(status)
-      }).catch(() => {})
-    } catch {}
+  const dispose = createRoot((dispose) => {
+    onCleanup(() => { turn++; abort.abort() })
+    onCleanup(context.data.on(`rpc.${definition.id}.changed`, (event) => {
+      const location = locationKey(event.location)
+      if (!location || location !== active()) return
+      turn++
+      accept(event.data, location)
+    }))
+    onCleanup(context.data.on("server.connected", query))
+    createEffect(on(createMemo(active), query))
+    return dispose
+  })
+  return { query, dispose }
+}
+
+/** Show engine and startup toasts for the active location, following reconnects, until disposed. */
+export function watchNotices(context: Plugin.Context): () => void {
+  if (typeof context.client?.rpc !== "function" || typeof context.ui.toast?.show !== "function") return () => {}
+  const show = (notice: Notice) => context.ui.toast.show({ title: "Kiro", ...notice })
+  const shown = new Map<string, string>()
+  let starting: string | undefined
+  let refresh: ReturnType<typeof setTimeout> | undefined
+  const stop = () => { starting = undefined; clearTimeout(refresh) }
+  // Toasts expire on their own, so this one is replaced shortly before that while its project is open.
+  const showStarting = () => {
+    if (starting !== locationKey(context.location)) return stop()
+    show({ message: "Kiro is starting…", variant: "info", duration: 15_000 })
+    refresh = setTimeout(showStarting, 14_000)
   }
-  return { dispose: () => { disposed = true; abort.abort(); unsubscribe?.() } }
+  const engine = watch(context, ENGINE_RPC, (value, location) => {
+    const notice = engineNotice(value)
+    if (!notice || starting === location || shown.get(location) === notice.message) return
+    shown.set(location, notice.message)
+    show(notice)
+  })
+  const startup = watch(context, STARTUP_RPC, (value, location) => {
+    const next = (value as { waiting?: unknown } | null)?.waiting
+    if (typeof next !== "boolean") return
+    if (starting !== location) stop()
+    if (next === (starting === location)) return
+    if (next) {
+      starting = location
+      // The engine line is shown again once the wait ends.
+      shown.delete(location)
+      showStarting()
+    } else {
+      stop()
+      engine.query()
+    }
+  })
+  return () => { startup.dispose(); engine.dispose(); stop() }
 }

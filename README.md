@@ -10,12 +10,12 @@ The plugin supplies:
 
 - **Auth** via the official `kiro-cli` login flow: it registers the `kiro` integration
   with a **Kiro CLI Login** OAuth method (`opencode auth login`)
-- **Model discovery**: after auth it captures Kiro's live model lineup and merges it
-  into OpenCode's provider domain (exact ID intersection, reasoning-effort variants),
-  with a minimal self-registration fallback when models.dev supplies no Kiro models
+- **Models at startup**: 28 bundled Kiro models supply routes before discovery.
+  After auth, Kiro's live account inventory replaces that list and supplies its
+  runtime reasoning-effort variants
 - **Provider ownership**: an AISDK hook constructs the provider from
   [`kiro-acp-ai-provider`](https://www.npmjs.com/package/kiro-acp-ai-provider) with the
-  right options (`cwd`, `agent`, `mcpTimeout`, `stall`) and per-model
+  right options (`cwd`, `agent`, `mcpTimeout`, `engine`, `stall`) and per-model
   context-window overrides
 - **TUI credits display**: a live Kiro credits box in the sidebar and a compact
   credits chip in the prompt footer row beside the host cost/context display, both
@@ -41,6 +41,8 @@ Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBIL
 **Targets OpenCode 2 stable 2.0.x**, with `@opencode/cli@2.0.29` as the reference host.
 0.5.2 is tested on 2.0.29; later releases are not guaranteed to work. No peer
 dependency is declared because the host supplies the plugin API at runtime.
+The changes after 0.5.2 were checked with OpenCode 2.6.7 (earlier builds with 2.5.1) and
+kiro-cli 3.13.0.
 Older hosts, including build `0.0.0-beta-19271` from the
 former CLI package scope, are **not supported by 0.5.2**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
@@ -105,8 +107,8 @@ directory; omit the `options` object entirely to get the defaults.
 |---|---|---|---|
 | `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
 | `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
-| `discover` | boolean | `true` | Set `false` to skip the setup-time model discovery kick-off when Kiro is already connected. Discovery triggered by login/credential events still runs. |
-| `engine` | `"v2"` or `"v3"` | SDK default | Only in releases after 0.5.2. Omit to use the SDK default (v3 with automatic v2 fallback in SDK 4.0.0). Explicit choices are forwarded even without discovery; invalid values produce one diagnostic and are ignored as unset. See [Engines](#engines). |
+| `discover` | boolean | `true` | Set `false` to skip the model check at startup. A later login or credential change still starts one, and messages may wait for it. |
+| `engine` | `"v2"` or `"v3"` | SDK default | Only in releases after 0.5.2. Omit it to let the SDK choose: v3, with automatic fallback to v2. An invalid value is ignored with one log line. See [Engines](#engines). |
 | `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
@@ -140,52 +142,47 @@ one is kept, and an object with nothing valid left counts as omitted (defaults a
 > **the defaults always apply there** regardless of what you write in `options`.
 
 `engine` and `agent` are read only from these plugin options. Values for them in the
-Kiro provider or model settings are ignored, with one log line.
+Kiro provider or model settings are ignored, with one log line. `contextWindows` in
+those settings is honored: a positive number for a model ID wins over the context
+window the plugin would use for that model.
 
 There is **no `cwd` option**. The working directory handed to kiro-cli is derived
 automatically from the OpenCode location the plugin is set up for, once per location;
 a user-supplied path could only be less accurate.
 
+A project's own OpenCode config can change these values: it can set Kiro provider settings
+such as `cwd` and `env`, and list the plugin again with its own options.
+
 ### Engines
 
-The `engine` option exists only in releases after 0.5.2.
+> The `engine` option exists only in releases after 0.5.2. Choosing an engine, the
+> fallback, the engine notice and stopping tools that Kiro cancels need
+> `kiro-acp-ai-provider` 4.0.0, which those releases pin.
 
-**Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
-SDK 4.0.0 provides engine selection, automatic fallback, engine display and
-Kiro-originated tool cancellation, with the v3 default,
-`getClient().getEngineStatus()` and `onToolCallCancelled()`.
+v2 is Kiro's previous engine and no longer receives new features. The SDK keeps it as
+a fallback for kiro-cli installations that cannot run v3.
 
-v2 is Kiro's previous engine, which no longer receives new features. The SDK keeps
-it as a fallback for kiro-cli installations that cannot run v3.
+- **Unset means the SDK default: v3.** Startup checks whether kiro-cli can run v3,
+  without sending a prompt.
+- **Automatic fallback:** if kiro-cli cannot run v3, the SDK uses v2 and warns once
+  per process with the cause. It never switches engines mid-conversation.
+- **`"engine": "v2"`** forces v2. **`"engine": "v3"`** forces v3; if v3 cannot run,
+  messages fail with the cause. An explicit v3 never silently falls back.
+- **Engine notice:** the server log says `[opencode-kiro] active engine: v3 (default)`,
+  or names the engine and the fallback cause. The TUI shows a toast such as
+  `Engine v3 (default)` for 5 seconds, or a warning such as
+  `Engine v2 (default); fallback: <cause>` for 10 seconds. The same notice is not
+  repeated while nothing changes. It is not a permanent status line or a transcript
+  message.
+- **What the notice reports:** the engine of the running Kiro process. Before one runs,
+  it is the engine found by the model check. With `discover: false` it appears after
+  the first successful message; if that message used no tools and `engine` is unset, the
+  plugin starts one short check about five seconds later. A failed check is repeated
+  after a later message, until three in a row have failed. The status is cleared when the
+  Kiro process stops.
 
-- **Unset means the SDK default: v3.** The plugin does not force an engine when
-  `engine` is omitted. Startup checks compatibility without sending a prompt.
-- **Automatic fallback:** when the installed kiro-cli cannot run v3 safely, the
-  SDK selects v2 and warns once per process with the cause. It never switches
-  engines mid-conversation. Model discovery uses the resolved engine, not an
-  assumption about the default.
-- **`"engine": "v2"`** forces v2. **`"engine": "v3"`** forces v3 and refuses
-  startup with the named cause if v3 cannot run; an explicit v3 never silently
-  falls back. Compatibility refusals and agent-mode policy errors are not retried.
-- **Engine display:** after successful startup the server logs
-  `[opencode-kiro] active engine: v3 (default)`, or the actual engine and fallback
-  reason. The TUI shows an informational toast such as `Engine v3 (default)`;
-  fallback is a warning such as `Engine v2 (default); fallback: <cause>`. A normal
-  toast lasts 5 seconds, a fallback warning 10 seconds, and unchanged status is
-  not repeated. This is not a permanent status line or a transcript message;
-  the full reason remains in the server log. With discovery disabled, status is
-  reported after the first request that starts the provider's main client.
-
-Engine notices use read-only RPC and never reload integration or provider
-definitions. With the status-capable SDK, the plugin binds its provider route and
-settings before discovery, so an already listed catalog model does not wait for
-the engine probe or model-listing result to become routable. Discovery enriches
-that catalog separately. Older SDKs retain their existing discovery behavior.
-
-The plugin does not pass `trustAllTools` on either engine. With SDK 4.0.0,
-the configured agent uses the SDK's own-bridge one-time approval policy, including
-when the default falls back to v2. The flag is unnecessary with an agent on v2 and
-has no effect on v3, so omitting it avoids the v3 ignored-option warning.
+The plugin never passes `trustAllTools`. With SDK 4.0.0, only calls to the session's own
+OpenCode tools are approved, once per call, on both engines.
 
 To force v2, replace `<version>` with a release newer than 0.5.2:
 
@@ -247,16 +244,14 @@ This needs OpenCode 2.0.21 or later. With an older version the plugin still work
 an interrupted turn may keep running in Kiro.
 
 When you interrupt a session, the plugin stops the open Kiro turn of that session,
-including a subagent session. Other sessions keep running.
+including a subagent session. Other sessions keep running. If you already sent a new
+message when a late interrupt arrives, the new message is left alone.
 
-In the other direction, `onToolCallCancelled(callId)` from the SDK
-interrupts the OpenCode session running that exact tool call. OpenCode exposes a
-session interrupt, not a per-call stop, so other work in the same run can also be
-stopped. A cancellation received before tool dispatch refuses that call while its
-ID is retained (the newest 1024 early cancellations). Missing host hooks or the
-interrupt API are logged; the SDK still releases its bridge, but the plugin cannot
-guarantee that host work stops. Interruption is cooperative: a tool that ignores
-its abort signal may leave external work running.
+It also works the other way: when Kiro cancels a tool call, or `mcpTimeout` expires,
+**the whole OpenCode run is interrupted**. OpenCode has no per-call stop for plugins, so
+other tools in the same run stop too. If the tool has not started yet, only that call is
+refused; the plugin remembers the newest 1024 such calls. A tool that ignores its abort
+signal may keep working outside OpenCode.
 
 ### Disabling
 
@@ -331,6 +326,16 @@ If the flow times out, authenticate directly with kiro-cli (`kiro-cli login`) an
 kiro-cli owns credential storage and refresh — OpenCode never stores real AWS tokens,
 and the plugin implements no refresh callback.
 
+### Using another Kiro account
+
+kiro-cli has a single login, and every message uses it. Choosing another Kiro account in
+OpenCode does not change that login. To switch, run `kiro-cli logout` and `kiro-cli login`,
+restart the process that runs the plugin, and send the message again. If the TUI uses
+OpenCode's shared background service, run `opencode2 service restart`; otherwise restart
+OpenCode itself or the external server it is connected to. Without a restart, the model
+list may still be the old account's, and a Kiro process that is already running may keep
+the old login.
+
 ### Logged out of Kiro CLI
 
 If you run `kiro-cli logout` while OpenCode is open, the plugin checks kiro-cli's login
@@ -354,33 +359,91 @@ logged out"** with the message **"Reconnect now?"**:
   dialog or a later Kiro turn's check confirms the logout. Logging back in before
   confirmation stops the automatic removal once an authenticated check succeeds.
 
-To reconnect later, run `kiro-cli login`, then use `/connect`, select **Kiro**, and
-choose **Add account** / **Kiro CLI Login**. A turn that fails with kiro-cli's
-not-logged-in error is not retried; reconnect before sending again.
+A message that fails because kiro-cli is logged out is not retried. While Kiro is still
+connected in OpenCode, run `kiro-cli login` in a terminal and send the message again.
+If the connection was removed, use `/connect`, select **Kiro**, and choose
+**Add account** / **Kiro CLI Login**.
 
 ## Models
 
-After authentication, the plugin captures Kiro's runtime model list and uses
-`provider.transform` to take the exact, case-sensitive intersection of runtime
-`modelId` values and models.dev `Model.Info.modelID` values. Runtime reasoning-effort
-levels are merged as model variants (per model family, native levels only); an optional runtime baseline effort
-sets the model's base effort. A discovery failure or duplicate runtime ID leaves the
-provider data unchanged (fail-open). If the models.dev seed has no `kiro` provider
-or its model set is empty, the plugin self-registers minimal runtime model entries.
-Snapshot publication requests `provider.reload`; no model-domain transform is registered.
+The plugin bundles 28 Kiro models with context and output limits, modalities and effort
+variants, so they are available at once, even without a models.dev catalogue. An
+existing `kiro` entry in a local catalogue is replaced; its provider settings are kept.
 
-The host's own variant generation uses a package-keyed protocol map in
-`packages/core/src/variant.ts`. It has no Kiro or generic `aisdk:` entry, so it
-generates no variants for `aisdk:kiro-acp-ai-provider`. Runtime effort enrichment
-remains the plugin's responsibility.
+After login, Kiro's list for your account decides:
 
-Discovery is bounded and self-healing: a probe that gets no answer from kiro-cli within
-60 seconds is treated as failed, and a failed probe is retried while Kiro stays
-connected (after 5, 20, and 60 seconds) before giving up until the next login or
-credential change. Each failure is reported on the server's stderr with an
-`[opencode-kiro]` prefix - visible in `opencode serve` output, or from the TUI with
-`OPENCODE_PRINT_LOGS=1` - so a missing model list is never silent. A login triggers one
-probe per project location, however many credential events the host emits for it.
+- Bundled models that are not in the list are removed. An empty list removes all of them.
+  Models named in your own OpenCode config stay listed, even if your account lacks them.
+- New model IDs are added with OpenCode's default output limit and a context limit of
+  199,999 tokens as a placeholder. A limit you configure for such a model is used instead.
+- Known models keep their bundled limits. When Kiro reports effort levels for a model,
+  they replace the bundled ones.
+- OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
+  own compaction, and a limit in your config changes it too. For bundled models the plugin
+  still tells the SDK Kiro's real window, so token counts stay right. OpenCode 2.6 then
+  compacts a large Claude conversation at about 367,000 tokens, and its percentage refers to
+  its own limit; to use more of Kiro's window, set `limit.context` for that model under
+  `providers.kiro.models` in your OpenCode config.
+- If the list cannot be read, or contains an ID twice, the last good list stays.
+
+### While Kiro is starting
+
+With discovery on, the first messages wait until the plugin knows the engine and your
+model list. They are then sent once, in order. Starting the v3 engine can take clearly
+longer than starting v2. After about one second the TUI shows `Kiro is starting…`
+until the wait ends, and the server logs one line. The engine notice then replaces it; if
+none follows, it disappears within 15 seconds. `opencode run` shows it only in the server
+log. Interrupting a session drops its waiting messages, also while kiro-cli is just
+starting; they are not sent later. A title request is dropped too and made again with the
+next message.
+
+- **A message waits up to 60 seconds.** Without any answer from Kiro by then, it fails
+  and is not sent. If a check failed for a temporary reason in the meantime, the message
+  is sent without a model list and Kiro checks the model. Before that, the plugin checks
+  once more that the same Kiro connection is selected, which can add up to 5 seconds.
+- **Final failures end the wait at once.** kiro-cli is missing or logged out, or the
+  engine cannot run: all waiting messages fail with that cause. The next message starts
+  a fresh check, so a login or install in a terminal works without `/connect`. If only
+  kiro-cli is missing, messages of a provider with its own `env` setting are still sent.
+- **Selecting another Kiro connection in OpenCode rejects waiting messages** with
+  `The Kiro connection selected in OpenCode changed during startup; send this message again.`
+  The model list is dropped at once; the bundled models fill in until the new list arrives.
+  This does not change the Kiro account; see [Using another Kiro account](#using-another-kiro-account).
+- **A model missing from your account's list** fails by name.
+
+Once a list is known, later checks do not pause messages, unless the connection changes or
+a check ends in a final failure. `discover: false` skips only the check at startup, so
+the first messages do not wait. A later login or credential change still starts a check,
+and messages may wait for it.
+
+### Failures and retries
+
+**Model check.** Each attempt has 60 seconds. Only temporary failures are retried, after
+5, 20 and 60 seconds. When the retries are used up, the last list stays; without one,
+messages are sent and Kiro checks the model. The next check then starts with the next
+login or credential change, or after a restart. Final failures are not retried on a timer.
+
+**Messages.** OpenCode retries failed messages itself. The plugin stops those retries when
+another attempt cannot help:
+
+- kiro-cli is missing or not logged in
+- the engine cannot run (`Kiro v3 unavailable`, `Kiro v2 unavailable`,
+  `No supported Kiro engine`)
+- Kiro did not activate the configured agent safely, or a session reached its recovery limit
+- Kiro does not know the model ID
+- the conversation is too large to send to Kiro again
+- the message was refused while waiting: timeout, failed login check, shutdown,
+  another selected connection, or a model your account does not have
+
+For every other error, OpenCode decides.
+
+**Diagnostics.** Each failed check is logged with an `[opencode-kiro]` prefix. You see it in
+`opencode serve` output, or from the TUI with `OPENCODE_PRINT_LOGS=1`.
+
+Credential updates of other integrations are ignored. Older OpenCode versions do not say
+which integration changed; there, every update causes one extra check.
+
+### Listing models and choosing effort
 
 List the resulting models with:
 
@@ -459,10 +522,10 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   auth authority (it delegates to kiro-cli without blocking the host's event loop);
   success is stored as a minimal `Credential.OAuth` presence record. Starting a new
   login while one is pending cancels the earlier attempt.
-- **Model discovery (provider transform)**: after login (and on later login events) the
-  plugin runs `listModels()` outside the transform, then applies the validated capture
-  via `provider.transform` and `provider.reload` - exact ID matching, models.dev
-  metadata preserved, effort variants projected, fail-open on any discovery error. Each probe runs under a
+- **Model discovery (provider transform)**: bundled definitions are registered
+  synchronously. After login, `listModels()` runs outside the transform and its
+  validated account inventory is published through `provider.reload` - exact ID
+  matching, bundled limits preserved, runtime variants projected. Each probe runs under a
   generation token: a logout, a newer probe, or a retry bumps the generation, and a
   result that arrives for an older generation is discarded instead of overwriting the
   catalog.
@@ -470,15 +533,15 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   from `kiro-acp-ai-provider` with the plugin-supplied settings (identifying itself to
   kiro-cli as `opencode-kiro`) and sets it as the event's SDK, so the Kiro provider is
   always plugin-owned; one instance is cached per distinct settings and shared across
-  effort variants. The `language` hook applies each model's positive context limit
-  and selected effort as per-model overrides, so discovery cannot split the provider
+  effort variants. The `language` hook applies each model's context window
+  (a `contextWindows` entry first) and selected effort as per-model overrides, so discovery cannot split the provider
   cache by changing a context-window map.
 - **Effort carrier (`settings.effort`)**: OpenCode overlays the
   selected variant's `settings` onto the model's `settings` and hands them to the
   plugin's `aisdk` hooks as `event.options`; the `language` hook reads
   `event.options.effort` and passes it to the shared provider as a per-model override
   (`languageModel(id, { effort })`). The plugin emits the SDK's own `effort` key (not
-  `reasoningEffort`). These variants come from runtime discovery, not the host's
+  `reasoningEffort`). These variants come from the bundle and runtime discovery, not the host's
   package-keyed protocol map, which has no Kiro or generic `aisdk:` entry.
 - **Session affinity & reset (in-SDK)**: the SDK keys kiro-cli sessions off OpenCode's
   session affinity, isolates tool-less utility calls on an ephemeral session, detects
@@ -499,10 +562,11 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 |---|---|
 | `kiro-cli is not installed` during auth | Install kiro-cli from <https://kiro.dev/docs/cli/> and ensure it is on `PATH` for the opencode process. |
 | Auth times out after ~120s | Complete the browser login faster, or run `kiro-cli login` yourself, then re-run `opencode auth login` (fast path). |
-| Kiro shows connected but prompts fail with Not logged in | The next Kiro turn offers to reconnect once the login check detects the logout (checks pause for 60 seconds after an authenticated result; see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). To reconnect now, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login**. You can also run `kiro-cli login` first, then use `/connect`. Not-logged-in failures are not retried. |
+| Kiro shows connected but prompts fail with Not logged in | Run `kiro-cli login` in a terminal and send the message again; the next message starts a fresh check. If Kiro was disconnected in the meantime, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login** (see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). These failures are not retried. |
+| `No kiro-cli executable on ...` | Install kiro-cli or fix the `PATH` of the OpenCode process. Messages fail at once and are not retried. After an install into a directory already on `PATH`, just send the message again. |
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
 | Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
-| `kiro` provider not showing in `opencode models` | Run `opencode auth login` first: models are discovered after auth. If the loaded catalog lacks a `kiro` entry, the plugin self-registers a minimal fallback during discovery. If you are logged in and the list (or the effort variants) is still missing, the discovery probe may have failed or timed out: it is retried automatically for a few minutes, and each attempt is reported on the server's stderr with an `[opencode-kiro]` prefix (`opencode serve`, or `OPENCODE_PRINT_LOGS=1` with the TUI). Logging in again starts a fresh probe. |
+| `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
 | Spinner with no output for a long time | Kiro may be overloaded and kiro-cli may be retrying. After 10 seconds a collapsed reasoning block says that there is no output yet, if the TUI shows thinking; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |

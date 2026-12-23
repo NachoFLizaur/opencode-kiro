@@ -1,14 +1,13 @@
-// Retry safety net for not-logged-in failures.
+// Retry safety net for failures that another attempt cannot fix.
 //
-// When kiro-cli is logged out, a turn fails with the SDK's not-logged-in
-// error. Retrying cannot help until the user logs in again, so the host's
-// retry loop would only add delay and repeat the same failure. The host fires
-// the `retry` session hook for every failure while attempts remain, with a
-// decision it proposes and the plugin may override; this module turns that
-// decision into "do not retry" for exactly the not-logged-in errors and leaves
-// every other error, and the host's proposal for it, untouched.
+// The host retries unknown errors up to ten times and fires the `retry` session
+// hook with a decision the plugin may override. This module turns it into "do
+// not retry" for: not-logged-in errors, a missing kiro-cli, engine refusals,
+// agent-mode policy refusals, unknown model ids, conversations too large to
+// replay, the startup queue's own refusals, and requests that a user interrupt
+// ended. Every other error keeps the host's proposal.
 //
-// Matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
+// Login matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
 // the machine-readable marker (`data.reason`) before the message phrases, and
 // it handles the `{ message }` shape the hook receives (the host's error type
 // carries `type`, `message` and `status` only, so the marker does not survive
@@ -20,11 +19,15 @@
 // The SDK import stays lazy so dist/server.js loads under plain Node without
 // touching kiro-acp-ai-provider at module import time.
 import type { Plugin } from "@opencode/plugin"
+import {
+  ACCOUNT_CHANGED, MODEL_UNAVAILABLE, STARTUP_CANCELLED, STARTUP_CHECK_FAILED, STARTUP_TIMEOUT,
+} from "./startup.js"
 
 const LOG_PREFIX = "[opencode-kiro]"
 
-// the SDK's not-logged-in wording, mirrored here for the fallback path only;
-// the SDK matcher remains the source of truth when it loads
+// kiro-cli's own phrase starts a text, a line or a sentence; other tools name what they are "not logged in to".
+const NOT_LOGGED_IN = /(?:^\s*|[.:]\s+)(?:you are )?not logged in\b(?! to\b)/im
+// Retain older SDK login guidance alongside that phrase.
 const NOT_LOGGED_IN_PHRASES: readonly string[] = [
   "Not logged in. Run 'kiro-cli login'",
   "does not appear logged in",
@@ -32,7 +35,7 @@ const NOT_LOGGED_IN_PHRASES: readonly string[] = [
 
 const MODE_ERROR_MESSAGE = "Kiro did not activate the configured agent mode"
 
-/** Read the SDK's stable refusal prefix before retry; unrelated failures retain the host decision. */
+/** Stable SDK refusal prefixes prevent retries without changing unrelated decisions. */
 export function isEngineRefusal(message: string): boolean {
   return message.includes("Kiro v3 unavailable:") || message.includes("Kiro v2 unavailable:") ||
     message.includes("No supported Kiro engine:")
@@ -42,9 +45,31 @@ const POLICY_CAUSES = new Set([
   "session mode mismatch", "config mode mismatch", "inline agent not found", "agent mode changed",
   "foreign mode selection refused", "malformed mode notification", "malformed config notification",
   "session configuration budget exceeded", "malformed session update", "malformed security notification",
-  "malformed own bridge status", "malformed tools notification", "foreign tool tag", "foreign tool permission requested", "unknown tool tag source",
+  "malformed own bridge status", "malformed tools notification", "foreign tool tag",
+  "foreign tool permission requested", "unknown tool tag source", "registration notification overflow",
   "own bridge tags missing", "own bridge reported failure", "own bridge disconnected without cancellation",
 ])
+
+/** How the SDK's own error starts when the environment it was given has no kiro-cli. */
+export const MISSING_CLI = "No kiro-cli executable on "
+
+// The same history is replayed on every attempt, so it stays too large.
+const REPLAY_TOO_LARGE = [
+  "System instructions and current query exceed the replay context window",
+  "Replay context window cannot retain tool call names",
+]
+
+function isStartupRefusal(message: string): boolean {
+  return message.startsWith(STARTUP_TIMEOUT) || message.startsWith(STARTUP_CHECK_FAILED) ||
+    message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
+    (message.startsWith('Kiro model "') && message.endsWith(MODEL_UNAVAILABLE))
+}
+
+function isPermanent(message: string): boolean {
+  return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) ||
+    message.includes(MISSING_CLI) || message.includes("Unknown model id: ") ||
+    REPLAY_TOO_LARGE.some((text) => message.includes(text))
+}
 
 function isPolicyRefusal(message: string): boolean {
   // Read the stable SDK budget prefix before retry; exhaustion must not start another host attempt.
@@ -67,6 +92,7 @@ export type RetryDecision = { retry: false } | { retry: true; delay: number }
 
 /** the members of the host's SessionRetry input this module reads and writes */
 export interface RetryInput {
+  readonly sessionID?: string
   readonly error: RetryError
   decision: RetryDecision
 }
@@ -76,6 +102,7 @@ export type NotLoggedInMatcher = (value: unknown) => boolean
 export interface RetryGuardDeps {
   /** resolves the not-logged-in matcher; defaults to importing the SDK's */
   loadMatcher?: () => Promise<NotLoggedInMatcher>
+  wasInterrupted?: (sessionID: string) => boolean
 }
 
 export interface RetryGuard {
@@ -83,7 +110,8 @@ export interface RetryGuard {
   decide(input: RetryInput): Promise<void>
 }
 
-/** local fallback: the same two phrases the SDK matcher knows, on a string or a `{ message }` value */
+/** Login text refuses retries even if SDK classification declines;
+ * non-text errors bypass this check without acquiring a structured login marker. */
 export function isNotLoggedInMessage(value: unknown): boolean {
   const message =
     typeof value === "string"
@@ -91,7 +119,8 @@ export function isNotLoggedInMessage(value: unknown): boolean {
       : typeof value === "object" && value !== null
         ? (value as { message?: unknown }).message
         : undefined
-  return typeof message === "string" && NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase))
+  return typeof message === "string" &&
+    (NOT_LOGGED_IN.test(message) || NOT_LOGGED_IN_PHRASES.some((phrase) => message.includes(phrase)))
 }
 
 async function loadSdkMatcher(): Promise<NotLoggedInMatcher> {
@@ -135,14 +164,20 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
     async decide(input: RetryInput): Promise<void> {
       try {
         const error = input.error
-        if (typeof error?.message === "string" && (isPolicyRefusal(error.message) || isEngineRefusal(error.message))) {
+        const interrupted = error?.message === "Request was cancelled by user" &&
+          deps.wasInterrupted?.(input.sessionID ?? "")
+        if (interrupted || (typeof error?.message === "string" && isPermanent(error.message))) {
           input.decision = { retry: false }
           return
         }
         const match = await resolveMatcher()
-        if (match(error)) input.decision = { retry: false }
+        try {
+          if (match(error)) input.decision = { retry: false }
+        } finally {
+          if (isNotLoggedInMessage(error)) input.decision = { retry: false }
+        }
       } catch (error) {
-        // the matcher itself failed on this value: leave the host's decision
+        // Keep any local login refusal already applied if SDK classification fails.
         console.error(`${LOG_PREFIX} retry guard could not classify the error: ${describeError(error)}`)
       }
     },

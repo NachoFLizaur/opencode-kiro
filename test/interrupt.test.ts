@@ -28,10 +28,11 @@ function resourcesWith(...sdks: object[]) {
 
 function finiteSubscription(events: unknown[]) {
   const drained = deferred()
-  const subscribe = vi.fn((_options: { signal: AbortSignal }) => ({
+  const subscribe = vi.fn(({ signal }: { signal: AbortSignal }) => ({
     async *[Symbol.asyncIterator]() {
       yield* events
       drained.resolve()
+      await new Promise((resolve) => signal.addEventListener("abort", resolve))
     },
   }))
   return {
@@ -199,7 +200,9 @@ describe("interrupt cancellation", () => {
 
     await expect(cleanup()).resolves.toBeUndefined()
     expect(returned).toHaveBeenCalledOnce()
-    expect(error).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      "[opencode-kiro] closing the interrupt event stream failed", expect.any(Error),
+    )
   })
 
   test("a subscription failure is logged without rejecting cleanup", async () => {
@@ -217,7 +220,7 @@ describe("interrupt cancellation", () => {
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
     await expect(cleanup()).resolves.toBeUndefined()
 
-    expect(error).toHaveBeenCalledWith("[opencode-kiro] interrupt subscription failed", failure)
+    expect(error).toHaveBeenCalledWith("[opencode-kiro] interrupt event stream lost; reconnecting", failure)
     expect(returned).toHaveBeenCalledOnce()
   })
 })

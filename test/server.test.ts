@@ -9,6 +9,7 @@ import { createKiroAcp, listModels, verifyAuthAsync } from "kiro-acp-ai-provider
 import { isKiroNotLoggedInError } from "kiro-acp-ai-provider"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import serverPlugin from "../src/server"
+import { BUNDLED_KIRO_MODELS, bundledModelInfos } from "../src/server/kiro-models"
 import {
   LOGOUT_FOLLOW_UP_MS,
   LOGOUT_MEMO_MS,
@@ -18,7 +19,6 @@ import {
   writeLogoutFlag,
 } from "../src/server/logout"
 import { createRetryGuard, type RetryDecision, type RetryInput } from "../src/server/retry"
-
 // Server plugin behavior suite. Everything is driven through
 // `serverPlugin.setup(mockContext)` plus module mocks — never through module
 // internals.
@@ -401,6 +401,27 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
 
 type Harness = ReturnType<typeof makeMockContext>
 
+const bundledIds = BUNDLED_KIRO_MODELS.map((model) => model.id)
+
+function expectBundledProvider(
+  provider: ReturnType<typeof makeProviderEditor>,
+  h: ReturnType<typeof makeMockContext>,
+  options: Record<string, unknown> = {},
+) {
+  const record = provider.providers.get("kiro")!
+  expect(record).toBeDefined()
+  expect(record.provider).toEqual({
+    ...Provider.Info.empty(Provider.ID.make("kiro")),
+    name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider", activation: "auto",
+    settings: {
+      cwd: h.directory, agent: "opencode", mcpTimeout: 45, instance: expect.any(String), ...options,
+    },
+  })
+  expect(record.models.size).toBe(28)
+  expect([...record.models.values()]).toEqual(bundledModelInfos(Provider.ID.make("kiro")))
+  return record
+}
+
 /** drain macrotask+microtask chains (event consumer, fire-and-forget discovery) */
 async function flush(): Promise<void> {
   for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setImmediate(resolve))
@@ -677,10 +698,135 @@ describe("auth: Integration kiro + Kiro CLI Login OAuth", () => {
 // ---------------------------------------------------------------------------
 
 describe("discovery: provider transform + runtime model lifecycle", () => {
+  test("publishes full settings and bundled models while the first discovery is pending", async () => {
+    const stall = { afterMs: 12_000, live: "off" }
+    const h = makeMockContext({ options: { agent: "custom", mcpTimeout: 12, stall } })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    let resolveModels!: (models: ModelWithEfforts[]) => void
+    mockListModels.mockImplementation(() => new Promise((resolve) => { resolveModels = resolve }))
+    const cleanup = await runSetup(h)
+    await flush()
+    expect(mockListModels).toHaveBeenCalledTimes(1)
+    expect(h.reload).not.toHaveBeenCalled()
+
+    const provider = makeProviderEditor()
+    const add = vi.spyOn(provider.editor, "add")
+    h.providerTransform(provider.editor)
+    const before = expectBundledProvider(provider, h, { agent: "custom", mcpTimeout: 12, stall })
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(add.mock.calls[0]![0].models).toHaveLength(28)
+
+    resolveModels([runtime("claude-sonnet-4.6")])
+    await flush()
+    h.providerTransform(provider.editor)
+    expect([...provider.providers.get("kiro")!.models.keys()]).toEqual(["claude-sonnet-4.6"])
+    expect(provider.providers.get("kiro")!.provider.settings).toEqual(before.provider.settings)
+    await cleanup()
+  })
+
+  test("publishes full settings and bundled models with discover:false", async () => {
+    const h = makeMockContext({ options: { discover: false } })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    const cleanup = await runSetup(h)
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    expectBundledProvider(provider, h)
+    expect(mockListModels).not.toHaveBeenCalled()
+    expect(h.reload).not.toHaveBeenCalled()
+    await cleanup()
+  })
+
+  test("publishes full settings and bundled models with an inactive connection", async () => {
+    const h = makeMockContext()
+    const cleanup = await runSetup(h)
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    expectBundledProvider(provider, h)
+    expect(mockListModels).not.toHaveBeenCalled()
+    await cleanup()
+  })
+
+  test("publishes full settings and bundled models after the first probe fails", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const h = makeMockContext()
+      h.active.mockResolvedValue({ integrationID: "kiro" })
+      mockListModels.mockRejectedValue(new Error("transport unavailable"))
+      const cleanup = await runSetup(h)
+      await flush()
+      expect(mockListModels).toHaveBeenCalledTimes(1)
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("transport unavailable"))
+      expect(h.reload).not.toHaveBeenCalled()
+      const provider = makeProviderEditor()
+      h.providerTransform(provider.editor)
+      expectBundledProvider(provider, h)
+      await cleanup()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test("replaces source models while retaining unrelated provider settings on every transform", async () => {
+    const h = makeMockContext({ options: { discover: false } })
+    const cleanup = await runSetup(h)
+    const provider = makeProviderEditor()
+    seedRichKiro(provider, [
+      { key: "claude-sonnet-4.6", modelID: "claude-sonnet-4.6", name: "Source Sonnet", limit: { context: 1, output: 2 } },
+      { key: "source-only", modelID: "source-only", name: "Source only" },
+    ])
+    provider.editor.update("kiro", (info) => {
+      info.name = "Source Kiro"
+      info.activation = "enabled"
+      info.settings = { baseURL: "https://source.invalid", cwd: "/source", stall: { afterMs: 1 } }
+      info.headers = { "x-source": "unused" }
+    })
+    const seeded = provider.providers.get("kiro")!
+    const before = structuredClone(seeded)
+    for (let run = 0; run < 2; run++) {
+      if (run === 1) {
+        provider.editor.models.set("kiro", [...seeded.models.values()])
+        provider.editor.update("kiro", (info) => { info.settings = before.provider.settings })
+      }
+      h.providerTransform(provider.editor)
+      const record = expectBundledProvider(provider, h, { baseURL: "https://source.invalid", stall: { afterMs: 1 } })
+      expect(record.models.has("source-only")).toBe(false)
+      expect(record.provider.settings!.baseURL).toBe("https://source.invalid")
+      expect(record.provider.settings!.stall).toEqual({ afterMs: 1 })
+      expect(record.provider.headers).toBeUndefined()
+    }
+    expect(seeded).toEqual(before)
+    expect(Object.isFrozen(seeded.models.get("claude-sonnet-4.6")!.limit)).toBe(true)
+    await cleanup()
+  })
+
+  test("each location publishes its own cwd before discovery", async () => {
+    const first = makeMockContext({ options: { discover: false } })
+    const second = makeMockContext({ options: { discover: false } })
+    const cleanupFirst = await runSetup(first)
+    const cleanupSecond = await runSetup(second)
+    expect(first.directory).not.toBe(second.directory)
+    const firstProvider = makeProviderEditor()
+    const secondProvider = makeProviderEditor()
+    first.providerTransform(firstProvider.editor)
+    second.providerTransform(secondProvider.editor)
+    const firstRecord = expectBundledProvider(firstProvider, first)
+    const secondRecord = expectBundledProvider(secondProvider, second)
+    expect(firstRecord.provider.settings!.cwd).not.toBe(secondRecord.provider.settings!.cwd)
+    expect(mockListModels).not.toHaveBeenCalled()
+    await cleanupFirst()
+    await cleanupSecond()
+  })
+
   test("successful discovery publishes exact case-sensitive intersection and reloads once", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
-    mockListModels.mockResolvedValue([runtime("claude-sonnet-4.6", { name: "Sonnet" })])
+    mockListModels.mockResolvedValue([
+      runtime("claude-sonnet-4.6", { name: "Sonnet" }),
+      runtime("minimax-m2.5", { name: "Runtime MiniMax" }),
+      runtime("Claude-Sonnet-4.5"),
+    ])
 
     const cleanup = await runSetup(h)
     await flush()
@@ -690,22 +836,20 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     expect(h.reload).toHaveBeenCalledTimes(1)
 
     const provider = makeProviderEditor()
-    seedRichKiro(provider, [
-      { key: "sonnet", modelID: "claude-sonnet-4.6", name: "Claude Sonnet 4.6", release: "2025" },
-      { key: "sonnet-case", modelID: "Claude-Sonnet-4.6" }, // case mismatch -> removed
-      { key: "unrelated", modelID: "other-model" }, // not in runtime -> removed
-    ])
     h.providerTransform(provider.editor)
 
     const record = provider.providers.get("kiro")
     expect(record).toBeDefined()
-    expect([...record!.models.keys()]).toEqual(["sonnet"])
-    // rich models.dev metadata survives the transform
-    expect(record!.models.get("sonnet")).toMatchObject({
-      modelID: "claude-sonnet-4.6",
-      name: "Claude Sonnet 4.6",
-      release: "2025",
-    })
+    expect([...record!.models.keys()]).toEqual(["claude-sonnet-4.6", "minimax-m2.5", "Claude-Sonnet-4.5"])
+    for (const id of ["claude-sonnet-4.6", "minimax-m2.5"]) {
+      expect(record!.models.get(id)).toEqual(
+        bundledModelInfos(Provider.ID.make("kiro")).find((model) => model.id === id),
+      )
+      expect(record!.models.get(id)!.settings).toBeUndefined()
+    }
+    expect(record!.models.has("claude-sonnet-4.5")).toBe(false)
+    expect(record!.models.get("Claude-Sonnet-4.5")!.name).toBe("Claude-Sonnet-4.5")
+    expect(record!.models.get("Claude-Sonnet-4.5")!.family).toBeUndefined()
     expect(record!.provider).toMatchObject({
       name: "Kiro",
       integrationID: "kiro",
@@ -725,11 +869,10 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
 
     expect(h.reload).not.toHaveBeenCalled()
 
-    // no snapshot was published: the transform must leave provider data untouched
     const provider = makeProviderEditor()
     seedRichKiro(provider, [{ key: "existing", modelID: "existing-model" }])
     h.providerTransform(provider.editor)
-    expect([...provider.providers.get("kiro")!.models.keys()]).toEqual(["existing"])
+    expectBundledProvider(provider, h)
 
     await cleanup()
   })
@@ -737,11 +880,16 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
   test("listModels exception fails open: previous snapshot retained", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
-    mockListModels.mockResolvedValue([runtime("model-a")])
+    mockListModels.mockResolvedValue([runtime("claude-sonnet-4.6")])
 
     const cleanup = await runSetup(h)
     await flush()
     expect(h.reload).toHaveBeenCalledTimes(1)
+
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = structuredClone(provider.providers.get("kiro")!)
+    expect([...before.models.keys()]).toEqual(["claude-sonnet-4.6"])
 
     mockListModels.mockRejectedValue(new Error("acp transport down"))
     h.events.push(kiroEvent())
@@ -749,10 +897,9 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
 
     // failed rediscovery: no reload of partial data, last known-good survives
     expect(h.reload).toHaveBeenCalledTimes(1)
-    const provider = makeProviderEditor()
-    seedRichKiro(provider, [{ key: "a", modelID: "model-a" }])
     h.providerTransform(provider.editor)
-    expect([...provider.providers.get("kiro")!.models.keys()]).toEqual(["a"])
+    expect(mockListModels).toHaveBeenCalledTimes(2)
+    expect(provider.providers.get("kiro")).toEqual(before)
 
     await cleanup()
   })
@@ -797,20 +944,25 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
   test("logout clears the snapshot and reloads without runtime-only models", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
-    mockListModels.mockResolvedValue([runtime("model-a")])
+    mockListModels.mockResolvedValue([runtime("claude-sonnet-4.6"), runtime("future-model")])
     const cleanup = await runSetup(h)
     await flush()
     expect(h.reload).toHaveBeenCalledTimes(1)
+
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = structuredClone(provider.providers.get("kiro")!)
+    expect([...before.models.keys()]).toEqual(["claude-sonnet-4.6", "future-model"])
 
     h.active.mockResolvedValue(undefined) // logged out
     h.events.push(kiroEvent())
     await flush()
 
     expect(h.reload).toHaveBeenCalledTimes(2)
-    // fallback-shaped editor (no models.dev entry): nothing self-registers now
-    const provider = makeProviderEditor()
     h.providerTransform(provider.editor)
-    expect(provider.providers.size).toBe(0)
+    expectBundledProvider(provider, h)
+    expect(provider.providers.get("kiro")!.models.has("future-model")).toBe(false)
+    expect(provider.providers.get("kiro")!.provider.settings).toEqual(before.provider.settings)
 
     await cleanup()
   })
@@ -838,7 +990,8 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     expect(h.reload).toHaveBeenCalledTimes(1)
     const provider = makeProviderEditor()
     h.providerTransform(provider.editor)
-    expect(provider.providers.size).toBe(0)
+    expectBundledProvider(provider, h)
+    expect(provider.providers.get("kiro")!.models.has("stale-model")).toBe(false)
 
     await cleanup()
   })
@@ -867,7 +1020,41 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     await cleanup()
   })
 
-  test("effort variants merge into settings and variants; empty efforts invent nothing", async () => {
+  test.each([undefined, "low"])("runtime efforts replace bundled variants in runtime order (baseline=%j)", async (baselineEffort) => {
+    const h = makeMockContext()
+    const cleanup = await runSetup(h)
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = expectBundledProvider(provider, h)
+    const sonnet = before.models.get("claude-sonnet-4.6")!
+    const opus = before.models.get("claude-opus-4.6")!
+    expect(sonnet.variants.map((variant) => variant.id)).toEqual(["low", "medium", "high", "max"])
+    expect(opus.variants).toHaveLength(4)
+
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    mockListModels.mockResolvedValue([
+      runtime("claude-sonnet-4.6", { runtimeEfforts: ["high", "low"], baselineEffort }),
+      runtime("claude-opus-4.6", { runtimeEfforts: [], baselineEffort: "low" }),
+    ])
+    h.events.push(kiroEvent())
+    await flush()
+    h.providerTransform(provider.editor)
+    const record = provider.providers.get("kiro")!
+    expect(record.models.get("claude-sonnet-4.6")).toEqual({
+      ...sonnet,
+      ...(baselineEffort !== undefined ? { settings: { effort: baselineEffort } } : {}),
+      variants: [
+        { id: "high", settings: { effort: "high" } },
+        { id: "low", settings: { effort: "low" } },
+      ],
+    })
+    expect(record.models.get("claude-opus-4.6")).toEqual(opus)
+    expect(record.provider.settings).toEqual(before.provider.settings)
+    expect(sonnet.variants.map((variant) => variant.id)).toEqual(["low", "medium", "high", "max"])
+    await cleanup()
+  })
+
+  test("runtime-only effort variants merge into settings; empty efforts invent nothing", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([
@@ -887,38 +1074,46 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     const models = provider.providers.get("kiro")!.models
     // the emitted settings key is the SDK's `effort`
     // (KiroACPProviderSettings, dist/index.d.ts) — never `reasoningEffort`
-    expect(models.get("with-efforts")!.settings!.effort).toBe("low")
+    expect(models.get("with-efforts")!.settings).toEqual({ effort: "low" })
     expect(models.get("with-efforts")!.settings!.reasoningEffort).toBeUndefined()
     expect(models.get("with-efforts")!.variants).toEqual([
       { id: "low", settings: { effort: "low" } },
       { id: "high", settings: { effort: "high" } },
     ])
     expect(models.get("no-efforts")!.variants).toEqual([])
-    expect(models.get("no-efforts")!.settings!.effort).toBeUndefined()
+    expect(models.get("no-efforts")!.settings).toBeUndefined()
+    expect(models.get("no-efforts")!.settings?.effort).toBeUndefined()
 
     await cleanup()
   })
 
-  test("fallback self-registers only runtime models when the catalog lacks Kiro", async () => {
+  test("runtime-only model uses host defaults without provider window maps", async () => {
     const h = makeMockContext()
+    const cleanup = await runSetup(h)
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = expectBundledProvider(provider, h)
+
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([
-      runtime("model-a", { name: "Model A" }),
+      runtime("future-model", { name: "Future Model" }),
       runtime("model-b", { name: "" }),
     ])
-    const cleanup = await runSetup(h)
+    h.events.push(kiroEvent())
     await flush()
-
-    const provider = makeProviderEditor() // no models.dev Kiro entry
     h.providerTransform(provider.editor)
 
     const record = provider.providers.get("kiro")
     expect(record).toBeDefined()
-    expect([...record!.models.keys()].sort()).toEqual(["model-a", "model-b"])
-    expect(record!.models.get("model-a")).toMatchObject({ name: "Model A", modelID: "model-a" })
+    expect([...record!.models.keys()]).toEqual(["future-model", "model-b"])
+    expect(record!.models.get("future-model")).toEqual({
+      ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("future-model")),
+      name: "Future Model", modelID: "future-model", limit: { context: 199_999, output: 32_000 },
+    })
+    expect(record!.models.get("future-model")!.variants).toEqual([])
     expect(record!.models.get("model-b")!.name).toBe("model-b") // falls back to the id
-    expect(record!.provider.package).toBe("aisdk:kiro-acp-ai-provider")
-    expect(record!.provider.name).toBe("Kiro")
+    expect(record!.provider.settings).toEqual(before.provider.settings)
+    expect(record!.provider.settings).not.toHaveProperty("contextWindows")
 
     await cleanup()
   })
@@ -940,8 +1135,8 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
 
     const settings = provider.providers.get("kiro")!.provider.settings!
     expect(settings).not.toHaveProperty("contextWindows")
-    expect(provider.providers.get("kiro")!.models.get("sonnet-alias")!.limit.context).toBe(200_000)
-    expect(provider.providers.get("kiro")!.models.get("zero-alias")!.limit.context).toBe(0)
+    expect(provider.providers.get("kiro")!.models.get("claude-sonnet-4.6")!.limit.context).toBe(1_000_000)
+    expect(provider.providers.get("kiro")!.models.has("zero-alias")).toBe(false)
     await cleanup()
   })
 })
@@ -999,19 +1194,20 @@ describe("discovery: provider editor contract", () => {
     expect(h.integrationReload).not.toHaveBeenCalled()
     const cleared = makeProviderEditor()
     h.providerTransform(cleared.editor)
-    expect(cleared.providers.size).toBe(0)
+    expectBundledProvider(cleared, h)
+    expect(cleared.providers.get("kiro")!.models.has("model-a")).toBe(false)
     expect(h.raw.provider.transform).toHaveBeenCalledTimes(1)
     await cleanup()
     expect(h.disposeSpies.provider).toHaveBeenCalledTimes(1)
   })
 
   test.each([undefined, { afterMs: 12_000, live: "off" }])(
-    "rich seed prunes by API id and updates efforts and full provider settings (stall=%j)",
+    "bundled models prune by API id and update efforts and full provider settings (stall=%j)",
     async (stall) => {
       const h = guardedContext({ options: { agent: "custom", mcpTimeout: 12, ...(stall ? { stall } : {}) } })
       h.active.mockResolvedValue({ integrationID: "kiro" })
       mockListModels.mockResolvedValue([
-        runtime("runtime-a", { runtimeEfforts: ["low", "high"], baselineEffort: "low" }),
+        runtime("claude-sonnet-4.5", { runtimeEfforts: ["low", "high"], baselineEffort: "low" }),
         runtime("runtime-only"),
       ])
       const cleanup = await runSetup(h)
@@ -1019,32 +1215,38 @@ describe("discovery: provider editor contract", () => {
       const provider = makeProviderEditor()
       seedRichKiro(provider, [
         {
-          key: "alias-a", modelID: "runtime-a", name: "Rich A",
+          key: "alias-a", modelID: "claude-sonnet-4.5", name: "Source A",
           limit: { context: 200_000, output: 8_000 }, settings: { retained: true },
           variants: [{ id: "high", settings: { retained: true } }, { id: "custom", settings: {} }],
         },
-        { key: "case-mismatch", modelID: "Runtime-a" },
+        { key: "case-mismatch", modelID: "Claude-Sonnet-4.5" },
         { key: "absent", modelID: "absent" },
       ])
       provider.editor.update("kiro", (info) => { info.settings = { retained: true } })
       const before = provider.providers.get("kiro")!.models.get("alias-a")!
+      const add = vi.spyOn(provider.editor, "add")
       const update = vi.spyOn(provider.editor, "update")
       const updateModel = vi.spyOn(provider.editor.models, "update")
       const removeModel = vi.spyOn(provider.editor.models, "remove")
       h.providerTransform(provider.editor)
 
+      expect(add).toHaveBeenCalledTimes(1)
       expect(update.mock.calls).toEqual([["kiro", expect.any(Function)]])
-      expect(updateModel.mock.calls).toEqual([["kiro", "alias-a", expect.any(Function)]])
-      expect(removeModel.mock.calls).toEqual([["kiro", "case-mismatch"], ["kiro", "absent"]])
+      expect(updateModel.mock.calls).toEqual([
+        ["kiro", "claude-sonnet-4.5", expect.any(Function)],
+        ["kiro", "runtime-only", expect.any(Function)],
+      ])
+      expect(removeModel.mock.calls).toEqual(
+        bundledIds.filter((id) => id !== "claude-sonnet-4.5").map((id) => ["kiro", id]),
+      )
       const record = provider.providers.get("kiro")!
-      expect([...record.models.keys()]).toEqual(["alias-a"])
-      expect(record.models.get("alias-a")).toEqual({
-        ...before,
-        settings: { retained: true, effort: "low" },
+      expect([...record.models.keys()]).toEqual(["claude-sonnet-4.5", "runtime-only"])
+      expect(record.models.get("claude-sonnet-4.5")).toEqual({
+        ...bundledModelInfos(Provider.ID.make("kiro")).find((model) => model.id === "claude-sonnet-4.5"),
+        settings: { effort: "low" },
         variants: [
-          { id: "high", settings: { retained: true, effort: "high" } },
-          { id: "custom", settings: {} },
           { id: "low", settings: { effort: "low" } },
+          { id: "high", settings: { effort: "high" } },
         ],
       })
       expect(before.settings).toEqual({ retained: true })
@@ -1053,7 +1255,7 @@ describe("discovery: provider editor contract", () => {
         ...Provider.Info.empty(Provider.ID.make("kiro")),
         name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
         settings: {
-          retained: true, cwd: h.directory, agent: "custom", mcpTimeout: 12,
+          retained: true, cwd: h.directory, agent: "custom", mcpTimeout: 12, instance: expect.any(String),
           ...(stall ? { stall } : {}),
         },
       })
@@ -1062,7 +1264,7 @@ describe("discovery: provider editor contract", () => {
     },
   )
 
-  test.each(["absent", "empty"])("%s seed publishes runtime models with the host default context window", async (seed) => {
+  test.each(["absent", "empty"])("%s seed publishes runtime models with a placeholder context window", async (seed) => {
     const h = guardedContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([
@@ -1076,37 +1278,39 @@ describe("discovery: provider editor contract", () => {
     expect(() => provider.editor.models.remove("kiro", "missing")).not.toThrow()
     expect(provider.providers.size).toBe(0)
     if (seed === "empty") provider.editor.update("kiro", () => {})
+    const add = vi.spyOn(provider.editor, "add")
     const updateModel = vi.spyOn(provider.editor.models, "update")
     const update = vi.spyOn(provider.editor, "update")
     h.providerTransform(provider.editor)
 
-    // With no seeded models, the fallback publishes the host default context window.
     expect(updateModel.mock.calls).toEqual([
       ["kiro", "model-a", expect.any(Function)], ["kiro", "model-b", expect.any(Function)],
     ])
+    expect(add).toHaveBeenCalledTimes(1)
     expect(update.mock.calls).toEqual([["kiro", expect.any(Function)]])
     const record = provider.providers.get("kiro")!
     expect([...record.models.keys()]).toEqual(["model-a", "model-b"])
     expect(record.models.get("model-a")).toEqual({
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-a")),
       modelID: "model-a", name: "Model A", settings: { effort: "high" },
-      variants: [{ id: "high", settings: { effort: "high" } }],
+      variants: [{ id: "high", settings: { effort: "high" } }], limit: { context: 199_999, output: 32_000 },
     })
     expect(record.models.get("model-b")).toEqual({
       ...Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("model-b")),
+      limit: { context: 199_999, output: 32_000 },
       modelID: "model-b", name: "model-b",
     })
     expect(record.provider).toEqual({
       ...Provider.Info.empty(Provider.ID.make("kiro")),
       name: "Kiro", integrationID: "kiro", package: "aisdk:kiro-acp-ai-provider",
       settings: {
-        cwd: h.directory, agent: "opencode", mcpTimeout: 45,
+        cwd: h.directory, agent: "opencode", mcpTimeout: 45, instance: expect.any(String),
       },
     })
     await cleanup()
   })
 
-  test.each(["empty", "duplicate"])("%s runtime result leaves the entire rich record untouched", async (result) => {
+  test.each(["empty", "duplicate"])("%s runtime result publishes the full bundle with settings", async (result) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const h = guardedContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
@@ -1115,15 +1319,17 @@ describe("discovery: provider editor contract", () => {
     await flush()
     const provider = makeProviderEditor()
     seedRichKiro(provider, [{ key: "existing", modelID: "existing-model", name: "Existing" }])
-    const before = structuredClone(provider.providers.get("kiro"))
+    const add = vi.spyOn(provider.editor, "add")
     const update = vi.spyOn(provider.editor, "update")
     const updateModel = vi.spyOn(provider.editor.models, "update")
     const removeModel = vi.spyOn(provider.editor.models, "remove")
     h.providerTransform(provider.editor)
-    expect(provider.providers.get("kiro")).toEqual(before)
-    expect(update).not.toHaveBeenCalled()
+    if (result === "empty") expect(provider.providers.get("kiro")!.models.size).toBe(0)
+    else expectBundledProvider(provider, h)
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls).toEqual([["kiro", expect.any(Function)]])
     expect(updateModel).not.toHaveBeenCalled()
-    expect(removeModel).not.toHaveBeenCalled()
+    expect(removeModel).toHaveBeenCalledTimes(result === "empty" ? 28 : 0)
     expect(h.raw.provider.reload).toHaveBeenCalledTimes(result === "empty" ? 1 : 0)
     await cleanup()
   })
@@ -1221,7 +1427,7 @@ describe("discovery: credential events on legacy and current hosts", () => {
     await cleanup()
   })
 
-  test("re-check is the source of truth: credential.updated while inactive clears kiro models", async () => {
+  test("re-check is the source of truth: credential.updated while inactive restores bundled models", async () => {
     const h = makeMockContext()
     h.active.mockResolvedValue({ integrationID: "kiro" })
     mockListModels.mockResolvedValue([runtime("model-a")])
@@ -1236,10 +1442,10 @@ describe("discovery: credential events on legacy and current hosts", () => {
     await flush()
 
     expect(h.reload).toHaveBeenCalledTimes(2)
-    // snapshot cleared: a fallback-shaped editor publishes no kiro models
     const provider = makeProviderEditor()
     h.providerTransform(provider.editor)
-    expect(provider.providers.size).toBe(0)
+    expectBundledProvider(provider, h)
+    expect(provider.providers.get("kiro")!.models.has("model-a")).toBe(false)
 
     await cleanup()
   })
@@ -1293,6 +1499,62 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
     return errorSpy.mock.calls.map((call) => String(call[0]))
   }
 
+  test("duplicate ids on rediscovery retain the last-known-good narrowed inventory", async () => {
+    const h = makeMockContext()
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    mockListModels.mockResolvedValueOnce([
+      runtime("claude-sonnet-4.6"), runtime("future-model", { name: "Future Model" }),
+    ]).mockResolvedValueOnce([runtime("claude-opus-4.6"), runtime("claude-opus-4.6")])
+    const cleanup = await runSetup(h)
+    await flush()
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = structuredClone(provider.providers.get("kiro")!)
+    expect([...before.models.keys()]).toEqual(["claude-sonnet-4.6", "future-model"])
+
+    h.events.push(credentialUpdatedEvent())
+    await flush()
+    expect(mockListModels).toHaveBeenCalledTimes(2)
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("duplicate model ids"))
+    expect(h.reload).toHaveBeenCalledTimes(1)
+    h.providerTransform(provider.editor)
+    expect(provider.providers.get("kiro")).toEqual(before)
+    await cleanup()
+  })
+
+  test("a timed-out rediscovery retains the last-known-good narrowed inventory", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    const h = makeMockContext()
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    const hung = deferredModels()
+    mockListModels.mockResolvedValueOnce([
+      runtime("claude-sonnet-4.6"), runtime("future-model", { name: "Future Model" }),
+    ]).mockImplementationOnce(() => hung.promise)
+    const cleanup = await runSetup(h)
+    await flush()
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    const before = structuredClone(provider.providers.get("kiro")!)
+    expect([...before.models.keys()]).toEqual(["claude-sonnet-4.6", "future-model"])
+
+    h.events.push(credentialUpdatedEvent())
+    await flush()
+    expect(mockListModels).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(1)
+    h.providerTransform(provider.editor)
+    expect(provider.providers.get("kiro")).toEqual(before)
+
+    await vi.advanceTimersByTimeAsync(PROBE_DEADLINE_MS)
+    await flush()
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("no response after 60s"))
+    expect(h.reload).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(1)
+    h.providerTransform(provider.editor)
+    expect(provider.providers.get("kiro")).toEqual(before)
+    await cleanup()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   test("a probe that exceeds the deadline is reported on stderr and the retry recovers the catalog", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     const h = makeMockContext()
@@ -1322,6 +1584,9 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
     expect(line).toMatch(/retrying in 5s$/)
     expect(h.reload).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(1) // the retry, not the deadline
+    const provider = makeProviderEditor()
+    h.providerTransform(provider.editor)
+    expectBundledProvider(provider, h)
 
     // first backoff step: the retry probes again and publishes
     await vi.advanceTimersByTimeAsync(BACKOFF_MS[0]!)
@@ -1384,9 +1649,10 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
     first.resolve([runtime("stale-model")])
     await flush()
     expect(h.reload).not.toHaveBeenCalled()
-    const beforeFresh = makeProviderEditor() // fallback-shaped: nothing self-registers without a snapshot
+    const beforeFresh = makeProviderEditor()
     h.providerTransform(beforeFresh.editor)
-    expect(beforeFresh.providers.size).toBe(0)
+    expectBundledProvider(beforeFresh, h)
+    expect(beforeFresh.providers.get("kiro")!.models.has("stale-model")).toBe(false)
 
     // the current probe's answer is the one that lands
     second.resolve([runtime("fresh-model")])
@@ -1529,9 +1795,7 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
     await vi.advanceTimersByTimeAsync(PROBE_DEADLINE_MS * 5)
     expect(mockListModels).toHaveBeenCalledTimes(4)
 
-    // the plugin keeps working without a runtime inventory: the transform leaves
-    // the provider untouched
-    expect(publishedModels(h, ["existing-model"])).toEqual(["existing-model"])
+    expect(publishedModels(h, ["existing-model"])).toEqual(bundledIds)
 
     // the next credential change starts a new chain
     mockListModels.mockResolvedValue([runtime("model-a")])
@@ -1918,7 +2182,7 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     await cleanup()
   })
 
-  test("no effort -> undefined overrides", async () => {
+  test("no effort -> no effort override", async () => {
     const h = makeMockContext()
     const cleanup = await runSetup(h)
 
@@ -1934,7 +2198,7 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     // no invented effort and no extra fallback: absent effort passes
     // undefined overrides so the SDK's own settings precedence applies
     expect(sdk.languageModel).toHaveBeenCalledTimes(1)
-    expect(sdk.languageModel).toHaveBeenCalledWith("claude-sonnet-4.6", undefined)
+    expect(sdk.languageModel).toHaveBeenCalledWith("claude-sonnet-4.6", { contextWindow: 1_000_000 })
     expect(languageEvent.language).toBe(sdk.languageModel.mock.results[0]!.value)
 
     await cleanup()
@@ -1954,10 +2218,10 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
       })
     }
 
-    // string guard: anything but a string effort yields undefined overrides
+    // string guard: anything but a string effort is left out
     expect(sdk.languageModel).toHaveBeenCalledTimes(2)
-    expect(sdk.languageModel).toHaveBeenNthCalledWith(1, "claude-sonnet-4.6", undefined)
-    expect(sdk.languageModel).toHaveBeenNthCalledWith(2, "claude-sonnet-4.6", undefined)
+    expect(sdk.languageModel).toHaveBeenNthCalledWith(1, "claude-sonnet-4.6", { contextWindow: 1_000_000 })
+    expect(sdk.languageModel).toHaveBeenNthCalledWith(2, "claude-sonnet-4.6", { contextWindow: 1_000_000 })
 
     await cleanup()
   })
@@ -2004,8 +2268,8 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     const cleanup = await runSetup(h)
 
     // two distinct configs -> two factory calls, same constant clientInfo
-    await h.sdkHook(sdkEvent({ cwd: "/one", fetch: () => {} }))
-    await h.sdkHook(sdkEvent({ cwd: "/two", fetch: () => {} }))
+    await h.sdkHook(sdkEvent({ cwd: "/one", agent: "opencode", fetch: () => {} }))
+    await h.sdkHook(sdkEvent({ cwd: "/two", agent: "opencode", fetch: () => {} }))
 
     expect(mockCreateKiroAcp).toHaveBeenCalledTimes(2)
     const expected = { name: "opencode-kiro", version: pkgVersion }
@@ -2068,7 +2332,7 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
 
     // effort-bearing flow: sdk hook + language hook (the effort key is the
     // SDK's `effort`; the legacy name must never resurface)
-    const event = sdkEvent({ cwd: "/g", effort: "high", fetch: () => {} })
+    const event = sdkEvent({ cwd: "/g", agent: "opencode", effort: "high", fetch: () => {} })
     await h.sdkHook(event)
     const owned = sdkInstances[0]
     await h.languageHook({ model: { modelID: "m" }, sdk: event.sdk, options: event.options, language: undefined })
@@ -3434,7 +3698,7 @@ describe("retry safety net", () => {
     )
   })
 
-  test.each(messageCases)("does not apply the local $name when the SDK matcher returns false", async ({ error }) => {
+  test.each(messageCases)("login text remains terminal when the SDK matcher declines the $name", async ({ error }) => {
     sdkMatcher.mockReturnValue(false)
     const guard = createRetryGuard({ loadMatcher: async () => sdkMatcher })
     const proposed = Object.freeze({ retry: true as const, delay: 4_321 })
@@ -3443,12 +3707,11 @@ describe("retry safety net", () => {
     await expect(guard.decide(input)).resolves.toBeUndefined()
 
     expect(sdkMatcher).toHaveBeenCalledExactlyOnceWith(error)
-    expect(input.decision).toBe(proposed)
-    expect(input.decision).toEqual({ retry: true, delay: 4_321 })
+    expect(input.decision).toEqual({ retry: false })
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  test("a throwing SDK matcher leaves the host decision untouched without applying the local phrases", async () => {
+  test("a throwing SDK matcher cannot override the local login refusal", async () => {
     sdkMatcher.mockImplementation(() => {
       throw new Error("classification failed")
     })
@@ -3459,8 +3722,7 @@ describe("retry safety net", () => {
     await expect(guard.decide(input)).resolves.toBeUndefined()
 
     expect(sdkMatcher).toHaveBeenCalledExactlyOnceWith(input.error)
-    expect(input.decision).toBe(proposed)
-    expect(input.decision).toEqual({ retry: true, delay: 4_321 })
+    expect(input.decision).toEqual({ retry: false })
     expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
       "[opencode-kiro] retry guard could not classify the error: classification failed",
     )

@@ -87,3 +87,100 @@ test("configured environment still reaches the provider", async () => {
   await server.sdk({ cwd: "/project", env: { KIRO_PROFILE: "work" } })
   expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ env: { KIRO_PROFILE: "work" } }))
 })
+
+test("a configured context window wins over the model limit and stays out of the provider settings", async () => {
+  const server = await setupServer({ discover: false })
+  const catalog = providerEditor()
+  const contextWindows = { "model-a": 100_000, "model-b": 0, "model-c": "large" }
+  catalog.editor.update("kiro", (provider) => { provider.settings = { contextWindows } })
+  server.transform(catalog.editor)
+  const settings = catalog.records.get("kiro")!.provider.settings!
+  expect(settings.contextWindows).toEqual(contextWindows)
+  const sdk = await server.sdk(settings) as KiroACPProvider
+  expect(await server.sdk({ ...settings, contextWindows: { "model-a": 50_000 } })).toBe(sdk)
+  for (const model of ["model-a", "model-b", "model-c"]) await server.language(sdk, 128_000, settings, model)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["model-a", { contextWindow: 100_000 }],
+    ["model-b", { contextWindow: 128_000 }],
+    ["model-c", { contextWindow: 128_000 }],
+  ])
+  expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ contextWindows: expect.anything() }))
+})
+
+test.each(["v2", "V3", 3])("an ignored engine %j from provider or model settings is logged once", async (value) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  const server = await setupServer({ discover: false })
+  for (let i = 0; i < 2; i++) await server.sdk({ cwd: "/project", engine: value })
+  expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ignoring engine/agent"))
+  expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ engine: expect.anything() }))
+})
+
+test("a model known only from discovery has no window of its own until one is configured", async () => {
+  const server = await setupServer()
+  vi.mocked(listModels).mockResolvedValue([{ modelId: "future-model", name: "Future", runtimeEfforts: [] }])
+  server.credentialChanged()
+  await flush()
+  const catalog = providerEditor()
+  server.transform(catalog.editor)
+  const { limit } = catalog.records.get("kiro")!.models.get("future-model")!
+  const sdk = await server.sdk({}) as KiroACPProvider
+  await server.language(sdk, limit.context, {}, "future-model", limit.output)
+  await server.language(sdk, 200_000, {}, "future-model", 32_000)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["future-model", undefined],
+    ["future-model", { contextWindow: 200_000 }],
+  ])
+})
+
+test("Kiro's own window of a bundled model is used, whatever limit OpenCode or the user sets", async () => {
+  const server = await setupServer({ discover: false })
+  const sdk = await server.sdk({}) as KiroACPProvider
+  for (const limit of [432_000, 1_000_000, undefined]) await server.language(sdk, limit, {}, "claude-opus-5.5", 128_000)
+  await server.language(sdk, 432_000, { contextWindows: { "claude-opus-5.5": 500_000 } }, "claude-opus-5.5", 128_000)
+  await server.language(sdk, 432_000, {}, "claude-unbundled", 128_000)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 500_000 }],
+    ["claude-unbundled", { contextWindow: 432_000 }],
+  ])
+})
+
+test("the host's default limit is no window for a model that no list confirms", async () => {
+  const server = await setupServer()
+  vi.mocked(listModels).mockReturnValue(new Promise(() => {}))
+  const sdk = await server.sdk({}) as KiroACPProvider
+  const model = async (id: string, context: number, output: number) => {
+    await server.language(sdk, context, {}, id, output)
+    return vi.mocked(sdk.languageModel).mock.lastCall![1]
+  }
+  server.raw.integration.connection.active.mockResolvedValue(undefined)
+  server.credentialChanged()
+  await flush()
+  expect(await model("own-model", 200_000, 32_000)).toBeUndefined()
+  expect(await model("own-model", 200_000, 16_000)).toEqual({ contextWindow: 200_000 })
+  expect(await model("own-model", 150_000, 32_000)).toEqual({ contextWindow: 150_000 })
+
+  vi.mocked(listModels).mockResolvedValue([{ modelId: "own-model", name: "Own", runtimeEfforts: [] }])
+  server.raw.integration.connection.active.mockResolvedValue({ integrationID: "kiro" })
+  server.credentialChanged()
+  await flush()
+  expect(await model("own-model", 200_000, 32_000)).toEqual({ contextWindow: 200_000 })
+  expect(await model("other-model", 200_000, 32_000)).toBeUndefined()
+})
+
+test("only the host's exact default counts as unknown without a list", async () => {
+  const server = await setupServer({ discover: false })
+  const sdk = await server.sdk({}) as KiroACPProvider
+  await server.language(sdk, 200_000, {}, "model-a", 32_000)
+  await server.language(sdk, 200_000, { contextWindows: { "model-a": 200_000 } }, "model-a", 32_000)
+  await server.language(sdk, 200_000, {}, "model-a", 64_000)
+  await server.language(sdk, 200_000, {}, "claude-sonnet-4.5", 32_000)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["model-a", undefined],
+    ["model-a", { contextWindow: 200_000 }],
+    ["model-a", { contextWindow: 200_000 }],
+    ["claude-sonnet-4.5", { contextWindow: 200_000 }],
+  ])
+})

@@ -1,6 +1,8 @@
-import type { KiroACPProvider } from "kiro-acp-ai-provider"
+import type { ACPClientOptions, KiroACPProvider } from "kiro-acp-ai-provider"
 import type { Plugin } from "@opencode/plugin"
 import { ENGINE_RPC } from "../engine-rpc.js"
+import { KIRO_INTEGRATION_ID } from "./auth.js"
+import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 
 export interface EngineStatus {
   engine: "v2" | "v3"
@@ -9,18 +11,72 @@ export interface EngineStatus {
   fallbackReason?: string
 }
 
-/** Report once per change through logs/RPC only; disposal disables notices, never reloads provider definitions. */
-export function createEngineReporter(context: Plugin.Context) {
+type ProbeOptions = Pick<ACPClientOptions, "cwd" | "env">
+
+// Lets a call that uses the provider's own client report first.
+const STATUS_PROBE_DELAY_MS = 5_000
+const STATUS_PROBE_FAILURES = 3
+
+export type EngineReporter = ReturnType<typeof createEngineReporter>
+
+/** Report changes through logs/RPC, never provider reloads; disposal disables notices. */
+export function createEngineReporter(
+  context: Plugin.Context,
+  options: { engine?: "v2" | "v3"; probe?: EngineProbe } = {},
+) {
   let current: EngineStatus | undefined
+  let source: KiroACPProvider | undefined
   let disposed = false
+  let probeTimer: ReturnType<typeof setTimeout> | undefined
+  let failures = 0
   let emit: ((status: EngineStatus) => Promise<void>) | undefined
+  /** Forget a status whose provider process has since stopped. */
+  const read = () => {
+    if (source && !readEngineStatus(source)) source = current = undefined
+    return current
+  }
+  const publish = (status: EngineStatus) => {
+    if (JSON.stringify(status) === JSON.stringify(current)) return
+    current = status
+    console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
+    void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
+  }
+  /** A probe says which engine would start; a running provider knows better. */
+  const report = (status: EngineStatus | undefined) => {
+    if (disposed || !status) return
+    read()
+    if (!source) publish(status)
+  }
+  const observe = (provider: KiroACPProvider, status: EngineStatus | undefined) => {
+    if (disposed) return
+    if (!status) { read(); return }
+    source = provider
+    publish(status)
+  }
+  const probeStatus = async (provider: KiroACPProvider, settings: ProbeOptions) => {
+    try {
+      const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
+      observe(provider, readEngineStatus(provider))
+      if (!active || disposed || current || options.probe?.busy()) return
+      report(await options.probe?.run(settings))
+      failures = 0
+    } catch (error) {
+      if ((error as Error | undefined)?.name === "AbortError") return
+      failures++
+      console.error("[opencode-kiro] could not determine the active engine", error)
+    } finally {
+      probeTimer = undefined
+    }
+  }
   return {
-    read: () => current,
-    dispose: () => { disposed = true; emit = undefined },
+    read,
+    report,
+    observe,
+    dispose: () => { disposed = true; emit = undefined; clearTimeout(probeTimer) },
     async register(): Promise<() => Promise<void>> {
       if (typeof context.rpc?.register !== "function") return async () => {}
       try {
-        const registration = await context.rpc.register(ENGINE_RPC, { status: async () => current ?? null })
+        const registration = await context.rpc.register(ENGINE_RPC, { status: async () => read() ?? null })
         if (!disposed) emit = (status) => registration.events.emit("changed", { ...status })
         return async () => { emit = undefined; await registration.dispose() }
       } catch (error) {
@@ -28,17 +84,25 @@ export function createEngineReporter(context: Plugin.Context) {
         return async () => {}
       }
     },
-    report(status: EngineStatus | undefined) {
-      if (disposed || !status || JSON.stringify(status) === JSON.stringify(current)) return
-      current = status
-      console.error(`[opencode-kiro] active engine: ${status.engine} (${status.selection})${status.fallbackReason ? `; fallback: ${status.fallbackReason}` : ""}`)
-      void Promise.resolve().then(() => { if (!disposed) return emit?.(status) }).catch(() => {})
+    /** Calls without tools run on a client the provider does not expose, so its own status may stay unknown. */
+    succeeded(provider: KiroACPProvider, settings: ProbeOptions) {
+      if (disposed || read() || !hasEngineStatus(provider.getClient?.())) return
+      if (options.engine) publish({ engine: options.engine, selection: "explicit", ready: true })
+      else if (options.probe && failures < STATUS_PROBE_FAILURES) {
+        probeTimer ??= setTimeout(() => void probeStatus(provider, settings), STATUS_PROBE_DELAY_MS)
+      }
     },
   }
 }
 
-/** Observe startup after model calls without altering their results or receiver; old SDKs make no status claim. */
-export function observeEngineModel<T>(model: T, provider: KiroACPProvider, report: (status: EngineStatus | undefined) => void): T {
+/** Observe startup without changing model results or receivers, ignoring unavailable status. */
+export function observeEngineModel<T>(
+  model: T,
+  provider: KiroACPProvider,
+  report: (status: EngineStatus | undefined) => void,
+  beforeRequest?: () => void,
+  onSuccess?: () => void,
+): T {
   if (typeof model !== "object" || model === null) return model
   const methods = model as Record<string, unknown>
   if (!["doStream", "doGenerate"].some((key) => typeof methods[key] === "function")) return model
@@ -47,9 +111,17 @@ export function observeEngineModel<T>(model: T, provider: KiroACPProvider, repor
       const value = Reflect.get(target, key, receiver)
       if ((key === "doStream" || key === "doGenerate") && typeof value === "function") {
         return async (...args: unknown[]) => {
-          try { return await Reflect.apply(value, target, args) }
-          finally {
-            try { report(readEngineStatus(provider)) } catch {}
+          beforeRequest?.()
+          let succeeded = false
+          try {
+            const result = await Reflect.apply(value, target, args)
+            succeeded = true
+            return result
+          } finally {
+            try {
+              report(readEngineStatus(provider))
+              if (succeeded) onSuccess?.()
+            } catch {}
           }
         }
       }
@@ -58,11 +130,16 @@ export function observeEngineModel<T>(model: T, provider: KiroACPProvider, repor
   })
 }
 
-/** Read only ready, validated SDK status; an older SDK or unstarted client yields no active-engine claim. */
+/** Without the status method, the plugin makes no claim about the active engine. */
+export function hasEngineStatus(client: unknown): boolean {
+  return typeof (client as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
+}
+
+/** Only ready, validated SDK status may become an active-engine claim. */
 export function readEngineStatus(provider: KiroACPProvider): EngineStatus | undefined {
   if (typeof provider.getClient !== "function") return undefined
-  const client = provider.getClient() as { getEngineStatus?: () => unknown }
-  if (typeof client?.getEngineStatus !== "function") return undefined
+  const client = provider.getClient()
+  if (!hasEngineStatus(client)) return undefined
   const status = client.getEngineStatus() as Partial<EngineStatus> | undefined
   if (status?.ready !== true || (status.engine !== "v2" && status.engine !== "v3") ||
     (status.selection !== "default" && status.selection !== "explicit")) return undefined
@@ -70,32 +147,51 @@ export function readEngineStatus(provider: KiroACPProvider): EngineStatus | unde
     ...(typeof status.fallbackReason === "string" ? { fallbackReason: status.fallbackReason } : {}) }
 }
 
-/** Detect the engine integration before registering routes; absent APIs preserve the legacy SDK's catalog contract. */
-export async function supportsEngineStatus(): Promise<boolean> {
-  try {
-    const sdk = await import("kiro-acp-ai-provider")
-    return "ACPClient" in sdk && typeof sdk.ACPClient === "function" &&
-      typeof (sdk.ACPClient.prototype as { getEngineStatus?: unknown } | undefined)?.getEngineStatus === "function"
-  } catch {
-    return false
-  }
-}
+export type EngineProbe = ReturnType<typeof createEngineProbe>
 
-/** Resolve discovery without a prompt; explicit engines bypass the probe, old SDKs retain their default. */
-export async function resolveDiscoveryEngine(
-  cwd: string,
-): Promise<EngineStatus | undefined> {
-  const sdk = await import("kiro-acp-ai-provider")
-  if (!("ACPClient" in sdk)) return undefined
-  const client = new sdk.ACPClient({ cwd })
-  const statusClient = client as typeof client & { getEngineStatus?: () => unknown }
-  if (typeof statusClient.getEngineStatus !== "function") return undefined
-  try {
-    await client.start()
-    const status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
-    if (!status) throw new Error("Kiro engine is not ready for discovery")
-    return status
-  } finally {
-    await client.stop()
+/** Own the kiro-cli process a location may start, without a prompt, to learn its default engine. The answer
+ * does not wait for that process to exit. */
+export function createEngineProbe() {
+  let current: AbortController | undefined
+  let stopped: Promise<unknown> = Promise.resolve()
+
+  const cancel = () => current?.abort()
+
+  async function attempt(options: ProbeOptions, signal: AbortSignal): Promise<EngineStatus | undefined> {
+    const sdk = await import("kiro-acp-ai-provider")
+    signal.throwIfAborted()
+    if (!("ACPClient" in sdk)) return undefined
+    // The SDK's own model listing uses this agent, so probing adds no other workspace access.
+    const client = new sdk.ACPClient({ ...options, agent: "kiro-acp-model-catalog" })
+    if (!hasEngineStatus(client)) return undefined
+    const stop = () => { stopped = Promise.allSettled([stopped, client.stop()]) }
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => { reject(signal.reason); stop() }, { once: true })
+    })
+    try {
+      await Promise.race([client.start(), cancelled])
+      signal.throwIfAborted()
+      const status = readEngineStatus({ getClient: () => client } as KiroACPProvider)
+      if (!status) throw new Error("Kiro engine is not ready for discovery")
+      return status
+    } finally {
+      if (!signal.aborted) stop()
+    }
+  }
+
+  return {
+    cancel,
+    busy: () => current !== undefined,
+    /** Resolve undefined on SDKs without engine status; reject once cancelled or superseded. */
+    async run(options: ProbeOptions): Promise<EngineStatus | undefined> {
+      cancel()
+      const own = current = new AbortController()
+      try { return await attempt(options, own.signal) } finally { if (current === own) current = undefined }
+    },
+    /** Waits briefly; a process still exiting has been told to stop and ends on its own. */
+    async close(): Promise<void> {
+      cancel()
+      await settleWithin(STOP_WAIT_MS, "engine probe stop", [stopped])
+    },
   }
 }

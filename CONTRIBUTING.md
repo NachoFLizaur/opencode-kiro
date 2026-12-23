@@ -35,7 +35,16 @@ npm run typecheck   # tsc --noEmit
 
 Run `npm run typecheck` and `npm test` before opening a PR. All tests must pass.
 
-Runtime model discovery changes must treat the SDK's normalized `runtimeEfforts` and optional `baselineEffort` as authoritative, keep the exact, case-sensitive runtime `modelId` to models.dev `Model.Info.modelID` intersection, preserve matching model keys and metadata, and omit unmatched IDs after success. A thrown discovery or duplicate runtime ID must fail open to the original provider data unchanged; add focused coverage to the existing server test file. Use the provider editor for mutations, not a model-domain transform. Host variant generation uses the package-keyed protocol map in `packages/core/src/variant.ts`, with no Kiro or generic `aisdk:` entry; runtime effort enrichment stays with this plugin.
+Changes to models and discovery must keep these rules:
+
+- The bundled models (`models/*.toml`) are published first, before kiro-cli is asked. A `kiro` entry that a local catalogue already has is replaced; only its provider settings are kept.
+- The account's list from `listModels` is authoritative. Models it does not contain are removed, unknown ones are added, and IDs match exactly, including case. A successful empty list removes every model.
+- A failed check or a list with duplicate IDs keeps the last good list.
+- Known models keep their bundled limits and metadata. A nonempty `runtimeEfforts` replaces the bundled effort variants in its order; an empty one keeps them. `baselineEffort`, when present, becomes the model's default effort.
+- Only the newest check may publish. A result that arrives after a logout, a connection change or a newer check is dropped.
+- Use the provider editor for changes, not a model-domain transform. OpenCode's own variant map (`packages/core/src/variant.ts`) has no Kiro or generic `aisdk:` entry, so effort variants come from this plugin.
+
+Add a focused test next to the existing ones for each change.
 
 ## Running the plugin locally against opencode
 
@@ -51,7 +60,7 @@ npm run build
 { "plugins": ["/absolute/path/to/opencode-kiro/dist"] }
 ```
 
-Use the directory, not the package root or a direct `.js` file; no tarball is required. Configured npm specs and local directory specs both receive `plugins[].options`; bundled or built-in loads receive `{}` and use the defaults. If the models.dev seed has no `kiro` entry or its model set is empty, the plugin self-registers the provider and runtime-discovered models after `opencode auth login`, so no custom catalog is required for basic testing:
+Use the directory, not the package root or a direct `.js` file; no tarball is required. Configured npm specs and local directory specs both receive `plugins[].options`; bundled or built-in loads receive `{}` and use the defaults. The plugin registers the provider and its bundled models itself, so no custom catalog is needed. Connect with `opencode auth login`, then list them:
 
 ```bash
 opencode models | grep '^kiro/'
@@ -63,7 +72,7 @@ See the README's "Local development (path source)" section for the full details.
 
 `OPENCODE_MODELS_PATH=<path>/api.json` points opencode at a local models.dev catalog build (see `packages/cli/src/server-process.ts` at the tested OpenCode `v2.0.29` commit `042d0832f5f3a73eaa039a58a7d565776f6d4290`). A readable catalog file takes precedence over cached, bundled or fetched data in `packages/core/src/models-dev.ts`.
 
-Use it to run the plugin against a models.dev build that contains the `kiro` provider entry. That exercises the enrichment path, where the catalog supplies rich model metadata (context windows, reasoning effort) that the plugin merges with runtime discovery, instead of the self-registration fallback above:
+Use it to check how the plugin behaves next to a catalog that already has a `kiro` entry. The plugin replaces that entry with its bundled models and keeps only its provider settings:
 
 ```bash
 OPENCODE_MODELS_PATH=/abs/path/to/api.json opencode

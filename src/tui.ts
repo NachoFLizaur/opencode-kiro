@@ -24,7 +24,6 @@ import type { JSX } from "@opentui/solid"
 import type { CreditThemeTokens } from "./tui/credits-box-view.js"
 import type { SessionCredits } from "./tui/credits.js"
 import { createLogoutWatcher } from "./tui/logout.js"
-import { createEngineWatcher } from "./tui/engine.js"
 import {
   clear,
   createTransientStore,
@@ -94,10 +93,16 @@ const plugin: Plugin.Definition = {
 
     // lazy import (see the lazy-import rule above): the view modules pull Bun-native
     // @opentui/core transitively, so they load only when the TUI host runs setup.
-    const [{ createCreditsBoxView }, { createCreditsChipView }, { createSignal }] = await Promise.all([
+    const [
+      { createCreditsBoxView },
+      { createCreditsChipView },
+      { createSignal },
+      { watchNotices },
+    ] = await Promise.all([
       import("./tui/credits-box-view.js"),
       import("./tui/credits-chip-view.js"),
       import("solid-js"),
+      import("./tui/engine.js"),
     ])
 
     // Transient writes go into a plain Map (not reactive); this signal makes render-path
@@ -125,10 +130,9 @@ const plugin: Plugin.Definition = {
     // logged-out episode and removes the stale credential (tui/logout.ts). Its handler never
     // throws. The watcher is disposed before its listener so in-flight work stops first.
     const logout = createLogoutWatcher(context)
-    const engine = createEngineWatcher(context)
     disposers.push(context.data.on("integration.updated", logout.handle))
     disposers.push(logout.dispose)
-    disposers.push(engine.dispose)
+    disposers.push(watchNotices(context))
 
     // Render-path data assembly (views stay presentation-only): every fresh durable read
     // reconciles the transient store first, so durable state stays authoritative and

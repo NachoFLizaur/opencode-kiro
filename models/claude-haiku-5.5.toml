@@ -1,0 +1,24 @@
+# models.dev base: anthropic/claude-haiku-5-5
+name = "Claude Haiku 5.5"
+description = "Fast Claude model for responsive assistance, classification, and lightweight agents"
+family = "claude-haiku"
+release_date = "2026-10-07"
+last_updated = "2026-10-07"
+attachment = true
+reasoning = true
+temperature = false
+tool_call = true
+knowledge = "2026-06"
+open_weights = false
+
+[[reasoning_options]]
+type = "effort"
+values = ["low", "medium", "high", "xhigh", "max"]
+
+[limit]
+context = 1_000_000
+output = 128_000
+
+[modalities]
+input = ["text", "image"]
+output = ["text"]

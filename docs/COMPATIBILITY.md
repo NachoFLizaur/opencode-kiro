@@ -17,7 +17,8 @@ This file records the pins; the same values are asserted against
 CLI build `0.0.0-beta-19271`, are not supported; use `opencode-kiro@0.5.0-beta.5`
 there. There is no `engines.opencode` constraint.
 
-0.5.0 was also checked by hand on 2.0.20 and 2.0.22.
+0.5.0 was also checked by hand on 2.0.20 and 2.0.22. The changes after 0.5.2 were
+checked with OpenCode 2.6.7 (earlier builds with 2.5.1) and kiro-cli 3.13.0.
 
 ## Exact pins (v2-sensitive dependencies)
 
@@ -56,47 +57,45 @@ generation uses the package-keyed protocol map in `packages/core/src/variant.ts`
 which has no Kiro or generic `aisdk:` entry; runtime effort enrichment stays with
 the plugin.
 
-## Engine selection and required SDK
+## What each version provides
 
-Releases after 0.5.2 accept `engine: "v2"` or `engine: "v3"`; invalid values produce one
-diagnostic and are ignored as unset. Explicit choices reach the provider even when discovery is disabled,
-pending or unavailable. Unset means the SDK default: v3 with automatic v2 fallback
-in SDK 4.0.0. Discovery uses the resolved engine after prompt-free startup, or the
-explicit option. Status feature checks remain defensive; older SDKs are not supported.
+| Feature | Plugin | OpenCode | `kiro-acp-ai-provider` |
+|---|---|---|---|
+| `engine` option, v3 by default with fallback to v2, engine notice | after 0.5.2 | 2.0.x | 4.0.0 |
+| Interrupting an OpenCode session stops its Kiro turn | after 0.5.2 | 2.0.21 or later | 4.0.0 |
+| A tool call that Kiro cancels stops the OpenCode run | after 0.5.2 | a version with plugin tool hooks and session interrupt | 4.0.0 |
+| Bundled models, first messages wait for startup | after 0.5.2 | 2.0.x | any |
 
-The SDK falls back only at startup, never mid-conversation, with one warning per
-process naming the cause. Explicit v2 forces v2; explicit v3 refuses with the named
-cause when it cannot run, rather than falling back. Compatibility refusals and
-agent-mode policy errors are not retried.
+The plugin pins `kiro-acp-ai-provider` `4.0.0` exactly, so a normal install includes it.
 
-The active engine and fallback reason are logged and sent through read-only RPC
-to the TUI, without reloading integration or provider definitions. With the
-status-capable SDK, the provider route and settings are bound before discovery;
-already listed catalog models do not wait for the engine probe or model listing
-to become routable. Older SDKs retain their existing discovery behavior.
-OpenCode 2.5.1's `ui.toast.show` supports an informational
-5-second engine toast or a 10-second fallback warning. Unchanged status is not
-repeated; this is not a permanent status line or a transcript message. The full
-reason remains in the server log. With discovery disabled, the main client's
-first successful startup supplies the status. If status is unavailable or not
-ready, the plugin makes no resolved-engine claim.
+Interrupting a turn while a tool runs was tested on OpenCode 2.6.7 with kiro-cli 3.13.0,
+on both engines, with an unreleased build of SDK 4.0.0.
 
-**Required SDK:** `kiro-acp-ai-provider` is pinned to exactly `4.0.0`.
-SDK 4.0.0 supplies the v3 default, `getClient().getEngineStatus()` and
-`onToolCallCancelled()`. The plugin package version is unchanged.
+## Engine behavior with SDK 4.0.0
 
-The plugin omits `trustAllTools` for the default, explicit v3 and explicit v2.
-In SDK 4.0.0, that flag has no effect with a configured agent on v2, and
-the SDK's own-bridge one-time approvals also apply after automatic v2 fallback.
-Omitting the flag changes no configured-agent permission behavior there and avoids
-the v3 ignored-option warning.
+Unset means the SDK default: v3 with automatic v2 fallback. The SDK chooses at startup,
+without a prompt, and never mid-conversation; a fallback gives one warning per process
+with the cause. Explicit v2 forces v2. Explicit v3 refuses with the named cause when it
+cannot run. Refused engines and agent-mode errors are not retried.
 
-SDK-originated tool cancellation uses `execute.before` / `execute.after` call IDs
-to interrupt the owning OpenCode session with `session.interrupt`. OpenCode 2.5.1
-does not expose a per-call stop method to a server plugin: this stops the run,
-not just that tool. Early cancellation IDs refuse dispatch while retained (newest
-1024). Missing SDK hooks disable forwarding; missing host hooks or interrupt API
-are logged. Tools must honor their abort signals to stop external work.
+The engine is written to the server log and shown in the TUI as a 5-second toast, or a
+10-second warning for a fallback. It is not a permanent status line or a transcript
+message.
+
+The plugin never passes `trustAllTools`. With SDK 4.0.0 only calls to the session's own
+OpenCode tools are approved, once per call, on both engines.
+
+A message waits up to 60 seconds for Kiro to start, plus up to 5 seconds for a last
+account check. The TUI shows `Kiro is starting…` until the wait ends. Interrupting drops a
+waiting message. OpenCode's toast API can only show a toast, not clear or change one, so a
+hovered toast can delay the next one. `opencode run` shows the wait only in the server log.
+
+OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
+own compaction. Token counts for bundled models still use Kiro's real window.
+
+OpenCode has no per-call stop for plugins, so a tool call that Kiro cancels stops the
+whole run. Calls cancelled before they start are refused (newest 1024). A tool must honor
+its abort signal to stop its own work.
 
 ## Verifying your install
 

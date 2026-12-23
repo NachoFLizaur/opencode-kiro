@@ -1,0 +1,20 @@
+# models.dev base: minimax/MiniMax-M2.5
+name = "MiniMax M2.5"
+description = "Prior MiniMax coding model for agent workflows, office edits, and automation"
+family = "minimax-m"
+release_date = "2026-02-12"
+last_updated = "2026-02-12"
+attachment = false
+reasoning = true
+temperature = true
+tool_call = true
+open_weights = true
+reasoning_options = []
+
+[limit]
+context = 196_000
+output = 8_192
+
+[modalities]
+input = ["text"]
+output = ["text"]

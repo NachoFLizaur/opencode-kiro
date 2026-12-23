@@ -64,9 +64,11 @@ function eventStream() {
   const queue: unknown[] = []
   let wake: (() => void) | undefined
   let closed = false
+  let failure: unknown
   const iterator = {
     async next(): Promise<IteratorResult<unknown>> {
       while (!closed && queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
+      if (failure !== undefined) throw failure
       return closed ? { done: true, value: undefined } : { done: false, value: queue.shift() }
     },
     async return() {
@@ -78,6 +80,11 @@ function eventStream() {
   }
   return {
     iterator,
+    end(error?: unknown) {
+      closed = true
+      failure = error
+      wake?.()
+    },
     push(value: unknown) {
       queue.push(value)
       wake?.()
@@ -97,15 +104,21 @@ export async function flush() {
   for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-export async function setupServer(options: Record<string, unknown> = {}, directory = "/project") {
+export async function setupServer(options: Record<string, unknown> = {}, directory = "/project", rpc?: Plugin.Context["rpc"], connection: unknown = { integrationID: "kiro" }) {
   const streams: Array<ReturnType<typeof eventStream>> = []
   const sdkHooks = new Map<string, (event: unknown) => unknown>()
+  const toolHooks = new Map<string, (event: { id: string; sessionID: string }) => Promise<void>>()
+  const interrupt = vi.fn(async (_input: { sessionID: string }) => ({ interrupted: true }))
   let transform: ((editor: ProviderEditor) => void) | undefined
   const dispose = async () => {}
-  const active = vi.fn(async () => ({ integrationID: "kiro" }))
+  const credentialChanged = (integrationID = "kiro") => {
+    for (const stream of streams) stream.push({ type: "credential.updated", data: { integrationID } })
+  }
+  const active = vi.fn(async (): Promise<unknown> => typeof connection === "function" ? connection(credentialChanged) : connection)
   const reload = vi.fn(async () => {})
   const raw = {
     options,
+    ...(rpc ? { rpc } : {}),
     integration: {
       transform: vi.fn(async () => ({ dispose })),
       list: vi.fn(async () => ({ location: { directory } })),
@@ -119,7 +132,13 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       }),
       reload,
     },
-    session: { hook: vi.fn(async () => ({ dispose })) },
+    session: { hook: vi.fn(async () => ({ dispose })), interrupt },
+    tool: {
+      hook: vi.fn(async (name: string, callback: (event: { id: string; sessionID: string }) => Promise<void>) => {
+        toolHooks.set(name, callback)
+        return { dispose }
+      }),
+    },
     aisdk: {
       hook: vi.fn(async (name: string, callback: (event: unknown) => unknown) => {
         sdkHooks.set(name, callback)
@@ -143,6 +162,12 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
     cleanup,
     reload,
     raw,
+    interrupt,
+    streams,
+    startTool: (id: string, sessionID: string) => toolHooks.get("execute.before")!({ id, sessionID }),
+    push(event: unknown) {
+      for (const stream of streams) stream.push(event)
+    },
     transform(editor: ProviderEditor) {
       if (transform === undefined) throw new Error("provider transform not registered")
       transform(editor)
@@ -154,15 +179,13 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
       await hook(event)
       return event.sdk
     },
-    async language(sdk: unknown, context: number | undefined, options: Record<string, unknown> = {}) {
-      const event = { model: { modelID: "model-a", limit: { context } }, sdk, options, language: undefined as unknown }
+    async language(sdk: unknown, context: number | undefined, options: Record<string, unknown> = {}, modelID = "model-a", output?: number) {
+      const event = { model: { modelID, limit: { context, output } }, sdk, options, language: undefined as unknown }
       const hook = sdkHooks.get("language")
       if (hook === undefined) throw new Error("language hook not registered")
       await hook(event)
       return event.language
     },
-    credentialChanged() {
-      for (const stream of streams) stream.push({ type: "credential.updated", data: {} })
-    },
+    credentialChanged,
   }
 }
