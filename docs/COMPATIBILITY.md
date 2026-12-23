@@ -26,7 +26,7 @@ there. There is no `engines.opencode` constraint.
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
 | `@opentui/solid` | `0.5.12` | dependencies (exact; bundler-external, never bundled) |
 | `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
-| `kiro-acp-ai-provider` | `3.3.2` | dependencies (exact) |
+| `kiro-acp-ai-provider` | `4.0.0` | dependencies (exact) |
 
 ## Development pins and host compatibility
 

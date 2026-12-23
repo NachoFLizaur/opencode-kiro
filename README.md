@@ -148,19 +148,17 @@ turn produces no output for a while - a spinner with nothing behind it. The `sta
 option controls how the plugin surfaces that wait:
 
 - **By default** (`afterMs: 10000`, `live: "reasoning"`): after 10 seconds without
-  model output, a short reasoning block appears in the transcript, along the lines of
-  *"Kiro: no output for 10s - the model may be overloaded and kiro-cli is retrying."*
-  It refreshes every further 10 seconds while the silence lasts and closes with
-  *"output resumed after Ns"* once real output arrives, or *"turn ended after Ns
-  without further output"* if the turn ends first. When the last error kiro-cli logged
-  during the turn yields a short reason, the closing line includes it in parentheses:
-  `output resumed after Ns (ModelOverloaded)` or
-  `turn ended after Ns without further output (ModelOverloaded)`. The reason is
-  best-effort; without one, the closing line has no parentheses. The block is separate
-  from the model's own reasoning and text; the answer is unaffected. Because the live
-  notice is rendered as a reasoning block, the TUI shows it **collapsed by default
-  (click to expand)**, and only when the TUI shows thinking (`session.thinking: "show"`
-  in `cli.json`); with reasoning hidden the notice is hidden too.
+  model output, a short reasoning block appears in the transcript:
+  *"Kiro: no output for 10s - still waiting for output."*
+  It adds a line only when kiro-cli logs an error during the silence, for example
+  *"Kiro: no output for 20s - kiro-cli logged ModelOverloaded; the model may be
+  overloaded and kiro-cli is retrying."* Other errors are named without that guess.
+  The block closes with *"output resumed after Ns"* or *"turn ended after Ns without
+  further output"*, followed by the logged reason in parentheses when there is one,
+  such as `output resumed after Ns (ModelOverloaded)`. The block is separate from the
+  model's own reasoning and text; the answer is unaffected. The TUI shows it
+  **collapsed by default (click to expand)**, and only when it shows thinking
+  (`session.thinking: "show"` in `cli.json`).
 - **`live: "off"`** means no stall UX in the TUI: no transcript notice and no
   footer/box stall line. Stall metadata is still emitted for other consumers.
 - **`afterMs: 0`** disables stall detection entirely: no transcript notice and no stall
@@ -177,11 +175,15 @@ option controls how the plugin surfaces that wait:
 }
 ```
 
-The stall summary now lives in the notice's closing line, not in the sidebar box or
-footer chip; both credits surfaces show credits only. The notice is informational
-only; it never cancels or retries the turn. The stall option was introduced in
-`kiro-acp-ai-provider` 3.2.0; see [CHANGELOG.md](./CHANGELOG.md) for this release's SDK
-requirement and [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md) for the current pin.
+The notice is informational only; it never cancels or retries the turn. The credits
+surfaces do not show it. The texts above are those of `kiro-acp-ai-provider` 4.0.0.
+
+The reason comes from kiro-cli's own log:
+
+- v3: `kiro.log` in the log directory kiro-cli reports, normally
+  `~/.kiro/logs/<start time>-<process id>/`.
+- v2: `kiro-log/kiro-chat.log` in your temp directory, or in `$XDG_RUNTIME_DIR` on
+  Linux when that is set.
 
 ### Disabling
 
@@ -428,7 +430,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
 | Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
 | `kiro` provider not showing in `opencode models` | Run `opencode auth login` first: models are discovered after auth. If the loaded catalog lacks a `kiro` entry, the plugin self-registers a minimal fallback during discovery. If you are logged in and the list (or the effort variants) is still missing, the discovery probe may have failed or timed out: it is retried automatically for a few minutes, and each attempt is reported on the server's stderr with an `[opencode-kiro]` prefix (`opencode serve`, or `OPENCODE_PRINT_LOGS=1` with the TUI). Logging in again starts a fresh probe. |
-| Spinner with no output for a long time | The Kiro backend is likely overloaded and kiro-cli is retrying the request. With the default `stall` option a collapsed reasoning block saying so appears in the transcript after 10 seconds (only when thinking is shown; see [Slow responses](#slow-responses)). Its closing line reports the duration and, when available from kiro-cli's log, a reason such as `ModelOverloaded`. If no such block appears and the model list or effort variants are also missing, discovery may be the problem instead: watch the server log (`OPENCODE_PRINT_LOGS=1`, or run under `opencode serve`) for `[opencode-kiro]` lines. kiro-cli's own errors are in its log under your temp directory (`kiro-log/kiro-chat.log`). |
+| Spinner with no output for a long time | Kiro may be overloaded and kiro-cli may be retrying. After 10 seconds a collapsed reasoning block says that there is no output yet, if the TUI shows thinking; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |
 | Worked yesterday, broken today | 0.5.2 targets OpenCode 2 stable 2.0.x and is tested on 2.0.29; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.5.2` spec for reproducible installs. |
