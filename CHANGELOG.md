@@ -38,7 +38,7 @@ releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.0`.
 
 - **Interrupting stops Kiro.** Interrupting a session in OpenCode 2.0.21 or later also
   stops its Kiro turn. A message stopped while Kiro is starting is not sent. When Kiro
-  cancels a tool call or `mcpTimeout` expires, the OpenCode run is interrupted.
+  cancels a running tool call or `mcpTimeout` expires, the OpenCode run is interrupted.
 - **`engine` option.** Choose Kiro's `"v2"` or `"v3"` engine. Without it, v3 is used,
   with automatic fallback to v2. The active engine is shown in the server log and in a
   TUI toast.
@@ -54,7 +54,9 @@ releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.0`.
   `mcp.json` and hooks. Put project instructions in `AGENTS.md` or OpenCode's
   `instructions` setting. Kiro's agent file is no longer written to `.kiro/agents`.
 - `engine` and `agent` are read only from the plugin options. Values in the Kiro provider
-  or model settings are ignored, with one log line.
+  or model settings are ignored.
+- kiro-cli is found only in absolute `PATH` entries, not in the project or its
+  `node_modules/.bin`.
 - A `contextWindows` entry in the Kiro provider or model settings now wins over the
   model's own context window.
 - A `kiro` entry in a local model catalogue is replaced by the bundled models; its

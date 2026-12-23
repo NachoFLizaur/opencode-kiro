@@ -50,7 +50,7 @@ former CLI package scope, are **not supported by 0.6.0**; use
 
 | Requirement | Notes |
 |---|---|
-| [kiro-cli](https://kiro.dev/docs/cli/) | Must be installed and on `PATH`; a Kiro subscription / AWS Builder ID account |
+| [kiro-cli](https://kiro.dev/docs/cli/) | Must be installed in a directory that `PATH` lists by its absolute path; the project and its `node_modules/.bin` are skipped. Needs a Kiro subscription / AWS Builder ID account |
 | [Node.js](https://nodejs.org) `>= 20` | Enforced via `engines.node`. |
 | OpenCode 2 stable, tested on 2.6.7 | Later releases are not guaranteed to work. See [Compatibility](#compatibility) for the reference host and development pin. This release does not support OpenCode v1. |
 
@@ -97,6 +97,17 @@ ownership. The host **discovers the TUI half from the package's `./tui` export**
 the sidebar credits box and the prompt footer credits chip appear with no further
 configuration. **No `cli.json` TUI entry is needed.**
 
+### Upgrading from 0.5.x
+
+Kiro no longer loads the project's `.kiro` configuration: steering, skills, agents,
+`mcp.json` and hooks. This applies to both engines, and there is no message about it.
+
+- Put project instructions in `AGENTS.md` or OpenCode's `instructions` setting.
+- Add MCP servers to your OpenCode config.
+
+Kiro now runs on its v3 engine by default; see [Engines](#engines). All changes are in the
+[changelog](https://github.com/NachoFLizaur/opencode-kiro/blob/main/CHANGELOG.md).
+
 ### Plugin options
 
 All options are optional and apply to configured plugins from npm or a local
@@ -104,7 +115,7 @@ directory; omit the `options` object entirely to get the defaults.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `agent` | string | `"opencode"` | kiro-cli agent name the provider runs under |
+| `agent` | string | `"opencode"` | Name of the private Kiro agent the plugin runs. It does not select one of your own kiro-cli agents. |
 | `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
 | `discover` | boolean | `true` | Set `false` to skip the model check at startup. A later login or credential change still starts one, and messages may wait for it. |
 | `engine` | `"v2"` or `"v3"` | SDK default | Since 0.6.0. Omit it to let the SDK choose: v3, with automatic fallback to v2. An invalid value is ignored with one log line. See [Engines](#engines). |
@@ -141,11 +152,11 @@ one is kept, and an object with nothing valid left counts as omitted (defaults a
 > **the defaults always apply there** regardless of what you write in `options`.
 
 `engine` and `agent` are read only from these plugin options. Values for them in the
-Kiro provider or model settings are ignored, with one log line. `contextWindows` in
-those settings is honored: a positive number for a model ID wins over the context
-window the plugin would use for that model.
+Kiro provider or model settings are ignored. `contextWindows` in those settings is
+honored: a positive number for a model ID wins over the context window the plugin would
+use for that model.
 
-There is **no `cwd` option**. The working directory handed to kiro-cli is derived
+There is **no `cwd` option**. The workspace for Kiro's sessions is derived
 automatically from the OpenCode location the plugin is set up for, once per location;
 a user-supplied path could only be less accurate.
 
@@ -486,13 +497,9 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 
 ## Known limitations
 
-- Conversations that run without tools (for example an agent with all tools disabled)
-  can lose earlier context after the first turn, because OpenCode's title request
-  and the main turn can end up sharing one Kiro session. This is a known,
-  pre-existing issue with a fix planned for a later release.
-- Compaction completes, but the Kiro session may not receive the earlier conversation
-  or the compaction summary, so the following turns can miss context. This is a
-  known, pre-existing issue with a fix planned for a later release.
+- If Kiro compacts its own session during a long run of tool calls, OpenCode's
+  instructions can be missing for the rest of that turn. They are sent again with the
+  next message.
 - **Live text credits use a transient overlay.** The durable credits path is fixed
   upstream, but the live `session.text.ended` reducer still drops provider data, also
   in OpenCode 2.6.7, so in-turn updates come from the plugin's transient overlay

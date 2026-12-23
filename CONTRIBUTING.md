@@ -48,7 +48,7 @@ Add a focused test next to the existing ones for each change.
 
 ## Running the plugin locally against opencode
 
-Use OpenCode 2 stable `@opencode/cli@2.6.7`, the tested reference host for 0.6.0. 0.6.0 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work. No peer dependency is declared because the host supplies the plugin API at runtime. See [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md) for details. OpenCode v1 users should pin `opencode-kiro@0.4.0`. Older OpenCode 2 hosts, including the former-scope CLI build `0.0.0-beta-19271`, are not supported by 0.5.2; use `opencode-kiro@0.5.0-beta.5` there.
+Use OpenCode 2 stable `@opencode/cli@2.6.7`, the tested reference host for 0.6.0. 0.6.0 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work. No peer dependency is declared because the host supplies the plugin API at runtime. See [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md) for details. OpenCode v1 users should pin `opencode-kiro@0.4.0`. Older OpenCode 2 hosts, including the former-scope CLI build `0.0.0-beta-19271`, are not supported by 0.6.0; use `opencode-kiro@0.5.0-beta.5` there.
 
 Build first, then reference the absolute built `dist/` directory with ONE `plugins` entry in `opencode.json` (the project's `.opencode/opencode.json` or the global `~/.config/opencode/opencode.json`). The host resolves `server.js` and `tui.js` inside that directory, so the TUI half (sidebar credits box and footer chip) loads from the same entry. For package installs, the host discovers it from the `./tui` export; there is no `tui` property or `cli.json` step. If a `cli.json` `plugins` entry is left over from `0.5.0-beta.1`, remove it:
 
