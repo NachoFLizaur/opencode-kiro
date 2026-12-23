@@ -330,8 +330,11 @@ and the plugin implements no refresh callback.
 
 kiro-cli has a single login, and every message uses it. Choosing another Kiro account in
 OpenCode does not change that login. To switch, run `kiro-cli logout` and `kiro-cli login`,
-restart OpenCode, and send the message again. Without a restart, the model list may still
-be the old account's, and a Kiro process that is already running may keep the old login.
+restart the process that runs the plugin, and send the message again. If the TUI uses
+OpenCode's shared background service, run `opencode2 service restart`; otherwise restart
+OpenCode itself or the external server it is connected to. Without a restart, the model
+list may still be the old account's, and a Kiro process that is already running may keep
+the old login.
 
 ### Logged out of Kiro CLI
 
