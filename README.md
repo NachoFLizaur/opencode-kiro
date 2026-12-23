@@ -185,6 +185,14 @@ The reason comes from kiro-cli's own log:
 - v2: `kiro-log/kiro-chat.log` in your temp directory, or in `$XDG_RUNTIME_DIR` on
   Linux when that is set.
 
+### Interrupting a turn
+
+This needs OpenCode 2.0.21 or later. With an older version the plugin still works, but
+an interrupted turn may keep running in Kiro.
+
+When you interrupt a session, the plugin stops the open Kiro turn of that session,
+including a subagent session. Other sessions keep running.
+
 ### Disabling
 
 One `"-kiro"` directive in the same `plugins` array disables **everything**: it removes

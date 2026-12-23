@@ -83,6 +83,7 @@ function createEventStream() {
   }
   const returned = vi.fn(async () => {
     ended = true
+    queue.length = 0
     wake()
     return { value: undefined, done: true as const }
   })
@@ -104,10 +105,26 @@ function createEventStream() {
   return {
     iterable: iterator as AsyncIterable<unknown>,
     push(event: unknown) {
+      if (ended) return
       queue.push(event)
       wake()
     },
     returned,
+  }
+}
+
+function createEventSource() {
+  const streams: Array<ReturnType<typeof createEventStream>> = []
+  return {
+    streams,
+    subscribe() {
+      const stream = createEventStream()
+      streams.push(stream)
+      return stream.iterable
+    },
+    push(event: unknown) {
+      for (const stream of streams) stream.push(event)
+    },
   }
 }
 
@@ -302,7 +319,7 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
   const reload = vi.fn(async () => {})
   const integrationReload = vi.fn(async () => {})
   const active = vi.fn(async (): Promise<unknown> => undefined)
-  const events = createEventStream()
+  const events = createEventSource()
 
   const raw = {
     integration: {
@@ -339,7 +356,7 @@ function makeMockContext(init: { options?: Record<string, unknown> } = {}) {
         return { dispose }
       }),
     },
-    event: { subscribe: vi.fn(() => events.iterable) },
+    event: { subscribe: vi.fn(() => events.subscribe()) },
     // present only when a test opts in — see the docblock above
     ...(init.options !== undefined ? { options: init.options } : {}),
   }
@@ -446,6 +463,27 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+test("event subscribers receive independent copies and close separately", async () => {
+  const events = createEventSource()
+  const first = events.subscribe()[Symbol.asyncIterator]()
+  const second = events.subscribe()[Symbol.asyncIterator]()
+  const event = kiroEvent()
+  const firstRead = first.next()
+  const secondRead = second.next()
+
+  events.push(event)
+  await expect(firstRead).resolves.toEqual({ value: event, done: false })
+  await expect(secondRead).resolves.toEqual({ value: event, done: false })
+
+  await first.return!()
+  const nextRead = second.next()
+  events.push(credentialUpdatedEvent())
+  await expect(nextRead).resolves.toEqual({ value: credentialUpdatedEvent(), done: false })
+  await expect(first.next()).resolves.toEqual({ value: undefined, done: true })
+  await second.return!()
+  for (const stream of events.streams) expect(stream.returned).toHaveBeenCalledOnce()
 })
 
 // ---------------------------------------------------------------------------
@@ -1560,6 +1598,35 @@ describe("discovery: probe deadline, bounded retry and one probe per login", () 
 // ---------------------------------------------------------------------------
 
 describe("aisdk sdk hook + lifecycle", () => {
+  test("user interrupts reach capable owned SDKs without changing older SDKs", async () => {
+    const h = makeMockContext()
+    const cleanup = await runSetup(h)
+    const older = makeSdkInstance()
+    const cancelTurn = vi.fn(() => true)
+    const capable = { ...makeSdkInstance(), cancelTurn }
+    mockCreateKiroAcp
+      .mockReturnValueOnce(older as unknown as ReturnType<typeof createKiroAcp>)
+      .mockReturnValueOnce(capable as unknown as ReturnType<typeof createKiroAcp>)
+    const unowned = { cancelTurn: vi.fn() }
+    for (const cwd of ["/first", "/second"]) {
+      await h.sdkHook({ model: {}, package: "kiro-acp-ai-provider", options: { cwd }, sdk: unowned })
+    }
+
+    h.events.push({ type: "session.execution.interrupted", data: { sessionID: "ses_child", reason: "user" } })
+    await flush()
+
+    expect(cancelTurn).toHaveBeenCalledExactlyOnceWith({ sessionId: "ses_child" })
+    expect(unowned.cancelTurn).not.toHaveBeenCalled()
+    expect(older.languageModel).not.toHaveBeenCalled()
+    expect(older.shutdown).not.toHaveBeenCalled()
+    expect(h.events.streams).toHaveLength(2)
+
+    await expect(Promise.resolve(cleanup())).resolves.toBeUndefined()
+    expect(older.shutdown).toHaveBeenCalledOnce()
+    expect(capable.shutdown).toHaveBeenCalledOnce()
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledOnce()
+  })
+
   test("hook is registered providerID-scoped and overwrites a pre-populated event.sdk with the owned instance", async () => {
     const h = makeMockContext()
     const cleanup = await runSetup(h)
@@ -1681,7 +1748,7 @@ describe("aisdk sdk hook + lifecycle", () => {
     expect(h.disposeSpies.hook).toHaveBeenCalledTimes(2)
     expect(h.hooks.get("sdk")!.dispose).toHaveBeenCalledTimes(1)
     expect(h.hooks.get("language")!.dispose).toHaveBeenCalledTimes(1)
-    expect(h.events.returned).toHaveBeenCalledTimes(1)
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
 
     // a later third call is equally safe and disposes nothing again
@@ -1708,7 +1775,7 @@ describe("aisdk sdk hook + lifecycle", () => {
     // every other resource was still disposed
     expect(h.disposeSpies.provider).toHaveBeenCalledTimes(1)
     expect(h.disposeSpies.integration).toHaveBeenCalledTimes(1)
-    expect(h.events.returned).toHaveBeenCalledTimes(1)
+    for (const stream of h.events.streams) expect(stream.returned).toHaveBeenCalledTimes(1)
   })
 
   test("setup failure runs partial cleanup over earlier registrations and rethrows", async () => {
