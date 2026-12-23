@@ -17,7 +17,8 @@ This file records the pins; the same values are asserted against
 CLI build `0.0.0-beta-19271`, are not supported; use `opencode-kiro@0.5.0-beta.5`
 there. There is no `engines.opencode` constraint.
 
-0.5.0 was also checked by hand on 2.0.20 and 2.0.22.
+0.5.0 was also checked by hand on 2.0.20 and 2.0.22. The changes after 0.5.2 were
+checked with OpenCode 2.5.1 and kiro-cli 3.13.0.
 
 ## Exact pins (v2-sensitive dependencies)
 

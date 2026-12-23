@@ -41,6 +41,7 @@ Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBIL
 **Targets OpenCode 2 stable 2.0.x**, with `@opencode/cli@2.0.29` as the reference host.
 0.5.2 is tested on 2.0.29; later releases are not guaranteed to work. No peer
 dependency is declared because the host supplies the plugin API at runtime.
+The changes after 0.5.2 were checked with OpenCode 2.5.1 and kiro-cli 3.13.0.
 Older hosts, including build `0.0.0-beta-19271` from the
 former CLI package scope, are **not supported by 0.5.2**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
@@ -147,6 +148,9 @@ window the plugin would use for that model.
 There is **no `cwd` option**. The working directory handed to kiro-cli is derived
 automatically from the OpenCode location the plugin is set up for, once per location;
 a user-supplied path could only be less accurate.
+
+A project's own OpenCode config can change these values: it can set Kiro provider settings
+such as `cwd` and `env`, and list the plugin again with its own options.
 
 ### Engines
 
@@ -365,6 +369,7 @@ existing `kiro` entry in a local catalogue is replaced; its provider settings ar
 After login, Kiro's list for your account decides:
 
 - Bundled models that are not in the list are removed. An empty list removes all of them.
+  Models named in your own OpenCode config stay listed, even if your account lacks them.
 - New model IDs are added with OpenCode's default output limit and a context limit of
   199,999 tokens as a placeholder. A limit you configure for such a model is used instead.
 - Known models keep their bundled limits. When Kiro reports effort levels for a model,
