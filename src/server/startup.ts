@@ -48,7 +48,11 @@ export function createStartupQueue(
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
   const waiters = new Set<Waiter>()
   // Requests the SDK may still be working on; cleanup aborts them so none outlives its provider.
-  const active = new Set<AbortController>()
+  // Until its first part arrives a request also has its origin, so an interrupt can stop it.
+  const active = new Map<AbortController, { sessionID?: string; since: number } | undefined>()
+  const begin = (abort: AbortController, headers: Record<string, string | undefined> | undefined) => {
+    active.set(abort, { sessionID: headers?.["x-opencode-session-id"], since: Date.now() })
+  }
   const notify = (waiting: boolean) => { try { notice(waiting) } catch {} }
   const quiet = () => {
     if (waiters.size) return
@@ -204,11 +208,18 @@ export function createStartupQueue(
 
   return {
     update,
+    /** Stop a session's requests from before `created` that have no reply yet, waiting here or on a starting Kiro. */
+    interrupt(sessionID: string, created?: number) {
+      for (const [request, origin] of [...active]) {
+        if (origin?.sessionID !== sessionID || origin.since > (created || Infinity)) continue
+        turns.cancel(() => request.abort(cancelled()))
+      }
+    },
     dispose() {
       disposed = true
       nonFinalAnswer = false
       for (const waiter of [...waiters]) waiter.reject(cancelled())
-      for (const request of [...active]) turns.cancel(() => request.abort(cancelled()))
+      for (const request of [...active.keys()]) turns.cancel(() => request.abort(cancelled()))
       quiet()
     },
     wrap<T>(model: T, id: string, ownEnv = false): T {
@@ -221,7 +232,7 @@ export function createStartupQueue(
           if (key === "doGenerate") return (options: Parameters<Language["doGenerate"]>[0]) => {
             const abort = new AbortController()
             const abortSignal = AbortSignal.any([abort.signal, ...(options.abortSignal ? [options.abortSignal] : [])])
-            active.add(abort)
+            begin(abort, options.headers)
             return run(id, ownEnv, abortSignal, () => {
               turns.requestSent(options)
               return Reflect.apply(method, target, [{ ...options, abortSignal }])
@@ -237,15 +248,16 @@ export function createStartupQueue(
             }
             let reader: ReadableStreamDefaultReader | undefined
             let acquiring: Promise<void> | undefined
+            let closed = false
             // Zero prefetch defers admission to first pull; cancellation aborts only this request.
             const stream = new ReadableStream({
               async pull(controller) {
                 try {
                   if (!acquiring) {
-                    active.add(abort)
+                    begin(abort, options.headers)
                     abort.signal.addEventListener("abort", () => {
                       active.delete(abort)
-                      if (!options.abortSignal?.aborted && !disposed) return
+                      if (closed) return
                       // The model may never settle its own read after an abort.
                       controller.error(abort.signal.reason)
                       void reader?.cancel(abort.signal.reason).catch(() => {})
@@ -267,6 +279,7 @@ export function createStartupQueue(
                   if (abort.signal.aborted) return
                   const item = await reader!.read()
                   if (abort.signal.aborted) return
+                  if (active.has(abort)) active.set(abort, undefined)
                   if (item.done) { cleanup(); reader!.releaseLock(); controller.close() }
                   else controller.enqueue(item.value)
                 } catch (error) {
@@ -279,6 +292,7 @@ export function createStartupQueue(
                 }
               },
               async cancel() {
+                closed = true
                 turns.cancel(() => abort.abort(cancelled()))
                 cleanup()
                 if (reader) { try { await turns.cancel(() => reader!.cancel()) } finally { reader.releaseLock() } }

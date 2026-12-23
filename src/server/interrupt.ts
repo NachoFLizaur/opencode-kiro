@@ -18,6 +18,7 @@ export function registerInterruptCancellation(
   context: Plugin.Context,
   resources: AisdkResources,
   turns: HostTurns = createHostTurns(),
+  stopStarting: (sessionID: string, created?: number) => void = () => {},
 ): () => Promise<void> {
   return listenToHostEvents(context, "interrupt", (event) => {
     if (event.type === "session.tool.success" || event.type === "session.tool.failed") turns.releaseCall(event.data.id)
@@ -29,6 +30,8 @@ export function registerInterruptCancellation(
     const sessionID = event.data.sessionID
     const latest = turns.releaseSession(sessionID, event.created)
     if (event.type !== "session.execution.interrupted" || event.data.reason !== "user") return
+    // The SDK cannot cancel these yet: they have no Kiro turn.
+    stopStarting(sessionID, event.created)
     if (!latest) {
       console.error(`[opencode-kiro] late interrupt of session ${sessionID} ignored; a newer request was already sent`)
       return

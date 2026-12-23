@@ -383,7 +383,9 @@ model list. They are then sent once, in order. Starting the v3 engine can take c
 longer than starting v2. After about one second the TUI shows `Kiro is starting…`
 until the wait ends, and the server logs one line. The engine notice then replaces it; if
 none follows, it disappears within 15 seconds. `opencode run` shows it only in the server
-log. Interrupting a waiting message drops it; it is not sent later.
+log. Interrupting a session drops its waiting messages, also while kiro-cli is just
+starting; they are not sent later. A title request is dropped too and made again with the
+next message.
 
 - **A message waits up to 60 seconds.** Without any answer from Kiro by then, it fails
   and is not sent. If a check failed for a temporary reason in the meantime, the message

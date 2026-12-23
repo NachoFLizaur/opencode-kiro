@@ -29,7 +29,7 @@ until the next release.
 ### Added
 
 - **Interrupting stops Kiro.** Interrupting a session in OpenCode 2.0.21 or later also
-  stops its Kiro turn. When Kiro cancels a tool call or `mcpTimeout` expires, the
+  stops its Kiro turn. A message stopped while Kiro is starting is not sent. When Kiro cancels a tool call or `mcpTimeout` expires, the
   OpenCode run is interrupted.
 - **`engine` option.** Choose Kiro's `"v2"` or `"v3"` engine. Without it, v3 is used,
   with automatic fallback to v2. The active engine is shown in the server log and in a

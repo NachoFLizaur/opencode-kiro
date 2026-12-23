@@ -124,7 +124,7 @@ const plugin: Plugin.Plugin = {
         const snapshot = state.discovery.state?.snapshot
         return snapshot === undefined || snapshot.some((model) => model.modelId === id)
       }, startup))
-      state.disposers.push(registerInterruptCancellation(context, state.aisdk, turns))
+      state.disposers.push(registerInterruptCancellation(context, state.aisdk, turns, startup.interrupt))
     } catch (error) {
       await Promise.resolve(cleanup()).catch(() => {})
       throw error

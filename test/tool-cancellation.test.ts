@@ -176,6 +176,16 @@ test("a user interrupt is not repeated by the cancellations it causes", async ()
   await expect(h.server.startTool("completed", "parent")).resolves.toBeUndefined()
 })
 
+test("stopping a request without a reply yet is not repeated by the cancellations it causes", async () => {
+  const h = await cancellingServer(["call-a"])
+  await h.send("parent")
+  h.server.push(stopped("parent"))
+  await flush()
+  expect(console.error).not.toHaveBeenCalled()
+  expect(h.server.interrupt).not.toHaveBeenCalled()
+  await expect(h.server.startTool("call-a", "parent")).resolves.toBeUndefined()
+})
+
 test("a host that stops reading a reply is not interrupted by the cancellations it causes", async () => {
   const h = await cancellingServer(["running"])
   const reader = await h.send("parent")
