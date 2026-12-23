@@ -22,6 +22,7 @@ import { version as PKG_VERSION } from "../../package.json"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions, UNKNOWN_CONTEXT } from "./discovery.js"
 import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
+import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
 import { cancelled, modelUnavailable } from "./startup.js"
 
 // bare package name — core normalizes `Provider.Info.package`
@@ -246,7 +247,9 @@ export async function registerAisdkHook(
         // Invalid windows leave the SDK's context default intact.
         const configured = (event.options.contextWindows as Record<string, unknown> | null | undefined)?.[id]
         const limit = event.model.limit?.context
-        const contextWindow = [configured, limit === UNKNOWN_CONTEXT ? undefined : limit].find(isWindow)
+        // Kiro reports usage as a share of its own window; OpenCode's limit may be lower.
+        const bundled = BUNDLED_KIRO_MODELS.find((model) => model.id === id)
+        const contextWindow = [configured, bundled?.context, limit === UNKNOWN_CONTEXT ? undefined : limit].find(isWindow)
         const overrides: KiroACPModelOverrides | undefined =
           effort === undefined && contextWindow === undefined ? undefined : {
             ...(effort === undefined ? {} : { effort }),

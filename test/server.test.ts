@@ -2182,7 +2182,7 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     await cleanup()
   })
 
-  test("no effort -> undefined overrides", async () => {
+  test("no effort -> no effort override", async () => {
     const h = makeMockContext()
     const cleanup = await runSetup(h)
 
@@ -2198,7 +2198,7 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
     // no invented effort and no extra fallback: absent effort passes
     // undefined overrides so the SDK's own settings precedence applies
     expect(sdk.languageModel).toHaveBeenCalledTimes(1)
-    expect(sdk.languageModel).toHaveBeenCalledWith("claude-sonnet-4.6", undefined)
+    expect(sdk.languageModel).toHaveBeenCalledWith("claude-sonnet-4.6", { contextWindow: 1_000_000 })
     expect(languageEvent.language).toBe(sdk.languageModel.mock.results[0]!.value)
 
     await cleanup()
@@ -2218,10 +2218,10 @@ describe("aisdk language hook, settings allowlist and clientInfo", () => {
       })
     }
 
-    // string guard: anything but a string effort yields undefined overrides
+    // string guard: anything but a string effort is left out
     expect(sdk.languageModel).toHaveBeenCalledTimes(2)
-    expect(sdk.languageModel).toHaveBeenNthCalledWith(1, "claude-sonnet-4.6", undefined)
-    expect(sdk.languageModel).toHaveBeenNthCalledWith(2, "claude-sonnet-4.6", undefined)
+    expect(sdk.languageModel).toHaveBeenNthCalledWith(1, "claude-sonnet-4.6", { contextWindow: 1_000_000 })
+    expect(sdk.languageModel).toHaveBeenNthCalledWith(2, "claude-sonnet-4.6", { contextWindow: 1_000_000 })
 
     await cleanup()
   })

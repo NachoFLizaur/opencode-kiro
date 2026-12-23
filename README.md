@@ -374,6 +374,9 @@ After login, Kiro's list for your account decides:
   199,999 tokens as a placeholder. A limit you configure for such a model is used instead.
 - Known models keep their bundled limits. When Kiro reports effort levels for a model,
   they replace the bundled ones.
+- OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
+  own compaction, and a limit in your config changes it too. For bundled models the plugin
+  still tells the SDK Kiro's real window, so token counts stay right.
 - If the list cannot be read, or contains an ID twice, the last good list stays.
 
 ### While Kiro is starting

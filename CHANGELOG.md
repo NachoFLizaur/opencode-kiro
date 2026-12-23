@@ -58,6 +58,8 @@ until the next release.
   its cause. The next message checks again, so a login in a terminal is enough.
 - OpenCode no longer retries Kiro errors that another attempt cannot fix, such as a
   missing kiro-cli or an unknown model ID.
+- Token counts of bundled models use Kiro's real context window, also when OpenCode or your
+  config sets a lower limit.
 - Logins and logouts are noticed again after OpenCode's event stream was interrupted.
 
 ## [0.5.2] - 2026-10-16

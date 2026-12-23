@@ -90,6 +90,9 @@ account check. The TUI shows `Kiro is starting…` until the wait ends. Interrup
 waiting message. OpenCode's toast API can only show a toast, not clear or change one, so a
 hovered toast can delay the next one. `opencode run` shows the wait only in the server log.
 
+OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
+own compaction. Token counts for bundled models still use Kiro's real window.
+
 OpenCode has no per-call stop for plugins, so a tool call that Kiro cancels stops the
 whole run. Calls cancelled before they start are refused (newest 1024). A tool must honor
 its abort signal to stop its own work.

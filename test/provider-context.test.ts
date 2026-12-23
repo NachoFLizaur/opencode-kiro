@@ -132,6 +132,21 @@ test("a model known only from discovery has no window of its own until one is co
   ])
 })
 
+test("Kiro's own window of a bundled model is used, whatever limit OpenCode or the user sets", async () => {
+  const server = await setupServer({ discover: false })
+  const sdk = await server.sdk({}) as KiroACPProvider
+  for (const limit of [432_000, 1_000_000, undefined]) await server.language(sdk, limit, {}, "claude-opus-5.5", 128_000)
+  await server.language(sdk, 432_000, { contextWindows: { "claude-opus-5.5": 500_000 } }, "claude-opus-5.5", 128_000)
+  await server.language(sdk, 432_000, {}, "claude-unbundled", 128_000)
+  expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 1_000_000 }],
+    ["claude-opus-5.5", { contextWindow: 500_000 }],
+    ["claude-unbundled", { contextWindow: 432_000 }],
+  ])
+})
+
 test("a limit equal to the host's default is forwarded", async () => {
   const server = await setupServer({ discover: false })
   const sdk = await server.sdk({}) as KiroACPProvider
