@@ -24,8 +24,8 @@ import {
 
 const LOG_PREFIX = "[opencode-kiro]"
 
-// kiro-cli's own phrase starts a text, a line or a sentence; other tools' stderr has it mid-sentence.
-const NOT_LOGGED_IN = /(?:^\s*|[.:]\s+)not logged in\b/im
+// kiro-cli's own phrase starts a text, a line or a sentence; other tools name what they are "not logged in to".
+const NOT_LOGGED_IN = /(?:^\s*|[.:]\s+)(?:you are )?not logged in\b(?! to\b)/im
 // Retain older SDK login guidance alongside that phrase.
 const NOT_LOGGED_IN_PHRASES: readonly string[] = [
   "Not logged in. Run 'kiro-cli login'",

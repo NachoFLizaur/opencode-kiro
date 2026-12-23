@@ -1,6 +1,10 @@
+import { listModels } from "kiro-acp-ai-provider"
 import { afterEach, expect, test, vi } from "vitest"
 import { createRetryGuard, isNotLoggedInMessage, type RetryInput } from "../src/server/retry"
 import { LOGGED_OUT_MESSAGES } from "./helpers/login-messages"
+import { setupServer } from "./helpers/server-harness"
+
+vi.mock("kiro-acp-ai-provider", () => ({ createKiroAcp: vi.fn(), listModels: vi.fn() }))
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -27,7 +31,22 @@ test("the SDK's own login text in an error is recognized", () => {
   expect(isNotLoggedInMessage("Kiro stopped\n\nkiro-cli stderr:\nNot logged in")).toBe(true)
 })
 
+test("a waiting message is not failed by another tool's login text", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  vi.mocked(listModels).mockRejectedValueOnce(new Error("Recent stderr: gh: not logged in to github.com"))
+    .mockResolvedValue([])
+  await setupServer({ engine: "v3" })
+  expect(listModels).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(listModels).toHaveBeenCalledTimes(2)
+})
+
 test.each([
+  "gh: not logged in to github.com", "Not logged in to the package registry",
+  "npm notice you are not logged in to the registry", "You are not logged in to any GitHub hosts.",
+  "Request initialize timed out. Recent stderr: gh: not logged in to github.com",
+  "error: Not logged in to registry.npmjs.org",
   "Request initialize timed out. Recent stderr: npm notice you are not logged in to the registry",
   "Process exited (code=1)\n\nkiro-cli stderr:\ngh: you are not logged in to github.com",
   "Already logged in", "Not logging in", "Service temporarily unavailable", "Kiro engine is not ready",
