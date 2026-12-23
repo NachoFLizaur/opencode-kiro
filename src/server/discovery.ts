@@ -289,7 +289,13 @@ export function createDiscover(
     const active = await context.integration.connection.active(KIRO_INTEGRATION_ID)
     if (gen !== state.generation) return
     const refusal = accountRefusal(active, expected)
-    if (refusal) return fail(refusal)
+    if (refusal) {
+      const known = state.snapshot !== undefined
+      state.snapshot = undefined
+      fail(refusal)
+      if (known) await reload()
+      return
+    }
     const uniqueIds = new Set(discovered.map((model) => model.modelId))
     if (uniqueIds.size !== discovered.length) {
       cancelRetry(state)
