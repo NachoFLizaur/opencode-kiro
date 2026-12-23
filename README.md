@@ -380,9 +380,10 @@ After login, Kiro's list for your account decides:
 
 With discovery on, the first messages wait until the plugin knows the engine and your
 model list. They are then sent once, in order. Starting the v3 engine can take clearly
-longer than starting v2. After about one second the TUI shows `Kiro is starting…` for
-up to 15 seconds and the server logs one line. When the wait ends, the engine notice
-replaces it. `opencode run` shows it only in the server log. Interrupting a waiting message drops it; it is not sent later.
+longer than starting v2. After about one second the TUI shows `Kiro is starting…`
+until the wait ends, and the server logs one line. The engine notice then replaces it; if
+none follows, it disappears within 15 seconds. `opencode run` shows it only in the server
+log. Interrupting a waiting message drops it; it is not sent later.
 
 - **A message waits up to 60 seconds.** Without any answer from Kiro by then, it fails
   and is not sent. If a check failed for a temporary reason in the meantime, the message

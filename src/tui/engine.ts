@@ -63,25 +63,35 @@ export function watchNotices(context: Plugin.Context): () => void {
   if (typeof context.client?.rpc !== "function" || typeof context.ui.toast?.show !== "function") return () => {}
   const show = (notice: Notice) => context.ui.toast.show({ title: "Kiro", ...notice })
   const shown = new Map<string, string>()
-  const waiting = new Set<string>()
+  let starting: string | undefined
+  let refresh: ReturnType<typeof setTimeout> | undefined
+  const stop = () => { starting = undefined; clearTimeout(refresh) }
+  // Toasts expire on their own, so this one is replaced shortly before that while its project is open.
+  const showStarting = () => {
+    if (starting !== locationKey(context.location)) return stop()
+    show({ message: "Kiro is starting…", variant: "info", duration: 15_000 })
+    refresh = setTimeout(showStarting, 14_000)
+  }
   const engine = watch(context, ENGINE_RPC, (value, location) => {
     const notice = engineNotice(value)
-    if (!notice || waiting.has(location) || shown.get(location) === notice.message) return
+    if (!notice || starting === location || shown.get(location) === notice.message) return
     shown.set(location, notice.message)
     show(notice)
   })
   const startup = watch(context, STARTUP_RPC, (value, location) => {
     const next = (value as { waiting?: unknown } | null)?.waiting
-    if (typeof next !== "boolean" || next === waiting.has(location)) return
+    if (typeof next !== "boolean") return
+    if (starting !== location) stop()
+    if (next === (starting === location)) return
     if (next) {
-      waiting.add(location)
+      starting = location
       // The engine line is shown again once the wait ends.
       shown.delete(location)
-      show({ message: "Kiro is starting…", variant: "info", duration: 15_000 })
+      showStarting()
     } else {
-      waiting.delete(location)
+      stop()
       engine.query()
     }
   })
-  return () => { startup.dispose(); engine.dispose() }
+  return () => { startup.dispose(); engine.dispose(); stop() }
 }

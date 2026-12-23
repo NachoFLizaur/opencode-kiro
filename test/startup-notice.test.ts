@@ -5,7 +5,7 @@ import { createTuiHost, flush } from "./helpers/tui-host"
 vi.mock("solid-js", () => vi.importActual("solid-js/dist/solid.js"))
 vi.mock("@opentui/solid", () => ({}))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 const project = { directory: "/project" }
 const other = { directory: "/other" }
@@ -60,4 +60,56 @@ test("an older engine query cannot replace a newer engine notice when startup en
   await flush()
   expect(host.show.mock.calls.map(([toast]) => toast.message)).toEqual(["Kiro is starting…", "Engine v2 (default)"])
   await dispose()
+})
+
+/** Fake clock plus the time of every starting notice; project "other" is never waiting. */
+async function waitingHost() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: 0 })
+  const host = createTuiHost(project)
+  let waiting = true
+  host.status.mockImplementation(async (id, from) => id === "kiro.startup" ? { waiting: waiting && from!.directory === "/project" } : null)
+  const starts: number[] = []
+  host.show.mockImplementation((toast) => { if (toast.message === startingToast.message) starts.push(Date.now()) })
+  const dispose = await host.setup()
+  await flush()
+  return { ...host, dispose, starts, end() { waiting = false; host.startup(false, project) } }
+}
+
+test("the starting notice stays without a gap until the wait ends", async () => {
+  const host = await waitingHost()
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(host.starts[0]).toBe(0)
+  for (const [index, at] of host.starts.entries()) {
+    expect((host.starts[index + 1] ?? 40_000) - at).toBeLessThan(startingToast.duration)
+  }
+  const shown = host.show.mock.calls.length
+  host.status.mockResolvedValue(engine)
+  host.end()
+  await flush()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(host.show.mock.calls.slice(shown)).toEqual([[engineToast]])
+  await host.dispose()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test("the starting notice is not shown again after disposal", async () => {
+  const host = await waitingHost()
+  await host.dispose()
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(host.starts).toEqual([0])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test("the starting notice pauses while another project is open", async () => {
+  const host = await waitingHost()
+  host.setLocation(other)
+  await flush()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(host.starts).toEqual([0])
+  expect(vi.getTimerCount()).toBe(0)
+  host.setLocation(project)
+  await flush()
+  await vi.advanceTimersByTimeAsync(14_000)
+  expect(host.starts).toEqual([0, 30_000, 44_000])
+  await host.dispose()
 })
