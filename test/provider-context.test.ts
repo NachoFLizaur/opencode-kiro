@@ -147,7 +147,30 @@ test("Kiro's own window of a bundled model is used, whatever limit OpenCode or t
   ])
 })
 
-test("a limit equal to the host's default is forwarded", async () => {
+test("the host's default limit is no window for a model that no list confirms", async () => {
+  const server = await setupServer()
+  vi.mocked(listModels).mockReturnValue(new Promise(() => {}))
+  const sdk = await server.sdk({}) as KiroACPProvider
+  const model = async (id: string, context: number, output: number) => {
+    await server.language(sdk, context, {}, id, output)
+    return vi.mocked(sdk.languageModel).mock.lastCall![1]
+  }
+  server.raw.integration.connection.active.mockResolvedValue(undefined)
+  server.credentialChanged()
+  await flush()
+  expect(await model("own-model", 200_000, 32_000)).toBeUndefined()
+  expect(await model("own-model", 200_000, 16_000)).toEqual({ contextWindow: 200_000 })
+  expect(await model("own-model", 150_000, 32_000)).toEqual({ contextWindow: 150_000 })
+
+  vi.mocked(listModels).mockResolvedValue([{ modelId: "own-model", name: "Own", runtimeEfforts: [] }])
+  server.raw.integration.connection.active.mockResolvedValue({ integrationID: "kiro" })
+  server.credentialChanged()
+  await flush()
+  expect(await model("own-model", 200_000, 32_000)).toEqual({ contextWindow: 200_000 })
+  expect(await model("other-model", 200_000, 32_000)).toBeUndefined()
+})
+
+test("only the host's exact default counts as unknown without a list", async () => {
   const server = await setupServer({ discover: false })
   const sdk = await server.sdk({}) as KiroACPProvider
   await server.language(sdk, 200_000, {}, "model-a", 32_000)
@@ -155,7 +178,7 @@ test("a limit equal to the host's default is forwarded", async () => {
   await server.language(sdk, 200_000, {}, "model-a", 64_000)
   await server.language(sdk, 200_000, {}, "claude-sonnet-4.5", 32_000)
   expect(vi.mocked(sdk.languageModel).mock.calls).toEqual([
-    ["model-a", { contextWindow: 200_000 }],
+    ["model-a", undefined],
     ["model-a", { contextWindow: 200_000 }],
     ["model-a", { contextWindow: 200_000 }],
     ["claude-sonnet-4.5", { contextWindow: 200_000 }],

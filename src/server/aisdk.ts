@@ -173,7 +173,7 @@ export async function registerAisdkHook(
   resources: AisdkResources,
   options: KiroPluginOptions,
   engine?: Pick<EngineReporter, "observe" | "succeeded">,
-  modelAvailable: (id: string) => boolean = () => true,
+  modelListed: (id: string) => boolean | undefined = () => undefined,
   startup?: { wrap<T>(model: T, id: string, ownEnv?: boolean): T },
 ): Promise<() => Promise<void>> {
   let warned = false
@@ -249,7 +249,10 @@ export async function registerAisdkHook(
         const limit = event.model.limit?.context
         // Kiro reports usage as a share of its own window; OpenCode's limit may be lower.
         const bundled = BUNDLED_KIRO_MODELS.find((model) => model.id === id)
-        const contextWindow = [configured, bundled?.context, limit === UNKNOWN_CONTEXT ? undefined : limit].find(isWindow)
+        // OpenCode's default for a missing limit; once a list has the model, only the user can have set it.
+        const hostDefault = limit === 200_000 && event.model.limit?.output === 32_000 && !modelListed(id)
+        const unknown = limit === UNKNOWN_CONTEXT || hostDefault
+        const contextWindow = [configured, bundled?.context, unknown ? undefined : limit].find(isWindow)
         const overrides: KiroACPModelOverrides | undefined =
           effort === undefined && contextWindow === undefined ? undefined : {
             ...(effort === undefined ? {} : { effort }),
@@ -259,7 +262,7 @@ export async function registerAisdkHook(
         const observe = (status: EngineStatus | undefined) => engine?.observe(provider, status)
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, observe, () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
-          if (!modelAvailable(id)) throw modelUnavailable(id)
+          if (modelListed(id) === false) throw modelUnavailable(id)
         }, () => engine?.succeeded(provider,
           { cwd: event.options.cwd, env: event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
         if (startup) event.language = startup.wrap(event.language, id, event.options.env !== undefined)
