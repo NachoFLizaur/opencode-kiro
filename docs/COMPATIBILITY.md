@@ -27,7 +27,7 @@ checked with OpenCode 2.6.7 (earlier builds with 2.5.1) and kiro-cli 3.13.0.
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
 | `@opentui/solid` | `0.5.12` | dependencies (exact; bundler-external, never bundled) |
 | `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
-| `kiro-acp-ai-provider` | `4.0.0` | dependencies (exact) |
+| `kiro-acp-ai-provider` | `4.0.1` | dependencies (exact) |
 
 ## Development pins and host compatibility
 
@@ -66,12 +66,12 @@ the plugin.
 | A tool call that Kiro cancels stops the OpenCode run | after 0.5.2 | a version with plugin tool hooks and session interrupt | 4.0.0 |
 | Bundled models, first messages wait for startup | after 0.5.2 | 2.0.x | any |
 
-The plugin pins `kiro-acp-ai-provider` `4.0.0` exactly, so a normal install includes it.
+The plugin pins `kiro-acp-ai-provider` `4.0.1` exactly, so a normal install includes it.
 
 Interrupting a turn while a tool runs was tested on OpenCode 2.6.7 with kiro-cli 3.13.0,
 on both engines, with an unreleased build of SDK 4.0.0.
 
-## Engine behavior with SDK 4.0.0
+## Engine behavior with SDK 4.0
 
 Unset means the SDK default: v3 with automatic v2 fallback. The SDK chooses at startup,
 without a prompt, and never mid-conversation; a fallback gives one warning per process
@@ -82,7 +82,7 @@ The engine is written to the server log and shown in the TUI as a 5-second toast
 10-second warning for a fallback. It is not a permanent status line or a transcript
 message.
 
-The plugin never passes `trustAllTools`. With SDK 4.0.0 only calls to the session's own
+The plugin never passes `trustAllTools`. With SDK 4.0 only calls to the session's own
 OpenCode tools are approved, once per call, on both engines.
 
 A message waits up to 60 seconds for Kiro to start, plus up to 5 seconds for a last

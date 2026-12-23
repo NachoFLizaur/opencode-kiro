@@ -181,7 +181,7 @@ a fallback for kiro-cli installations that cannot run v3.
   after a later message, until three in a row have failed. The status is cleared when the
   Kiro process stops.
 
-The plugin never passes `trustAllTools`. With SDK 4.0.0, only calls to the session's own
+The plugin never passes `trustAllTools`. With SDK 4.0, only calls to the session's own
 OpenCode tools are approved, once per call, on both engines.
 
 To force v2, replace `<version>` with a release newer than 0.5.2:
@@ -229,7 +229,7 @@ option controls how the plugin surfaces that wait:
 ```
 
 The notice is informational only; it never cancels or retries the turn. The credits
-surfaces do not show it. The texts above are those of `kiro-acp-ai-provider` 4.0.0.
+surfaces do not show it. The texts above are those of `kiro-acp-ai-provider` 4.0.1.
 
 The reason comes from kiro-cli's own log:
 
