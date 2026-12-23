@@ -11,7 +11,7 @@ test("README explains the engine choice in its own section", () => {
   const text = normalize(engines(read("README.md")))
   expect(text).toMatch(/v2 is Kiro's previous engine/)
   expect(text).toMatch(/fallback for kiro-cli installations that cannot run v3/)
-  expect(text).toMatch(/only in releases after 0\.5\.2/)
+  expect(text).toMatch(/since 0\.6\.0/)
 })
 
 test("no README example combines the engine option with a release that lacks it", () => {

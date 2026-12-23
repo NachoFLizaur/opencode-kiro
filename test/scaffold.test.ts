@@ -333,7 +333,7 @@ const hostSensitivePins = async (): Promise<Array<[name: string, version: string
   ]
 }
 
-const TESTED_OPENCODE_SHA = "042d0832f5f3a73eaa039a58a7d565776f6d4290"
+const TESTED_OPENCODE_SHA = "e78283a2217c8c7501c5b45a4687ab1781f8e8c2"
 
 describe("packaging and docs invariants", () => {
   test("pack payload is dist-only", async () => {
