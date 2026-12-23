@@ -41,7 +41,8 @@ Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBIL
 **Targets OpenCode 2 stable 2.0.x**, with `@opencode/cli@2.0.29` as the reference host.
 0.5.2 is tested on 2.0.29; later releases are not guaranteed to work. No peer
 dependency is declared because the host supplies the plugin API at runtime.
-The changes after 0.5.2 were checked with OpenCode 2.5.1 and kiro-cli 3.13.0.
+The changes after 0.5.2 were checked with OpenCode 2.6.7 (earlier builds with 2.5.1) and
+kiro-cli 3.13.0.
 Older hosts, including build `0.0.0-beta-19271` from the
 former CLI package scope, are **not supported by 0.5.2**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
@@ -376,7 +377,10 @@ After login, Kiro's list for your account decides:
   they replace the bundled ones.
 - OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
   own compaction, and a limit in your config changes it too. For bundled models the plugin
-  still tells the SDK Kiro's real window, so token counts stay right.
+  still tells the SDK Kiro's real window, so token counts stay right. OpenCode 2.6 then
+  compacts a large Claude conversation at about 367,000 tokens, and its percentage refers to
+  its own limit; to use more of Kiro's window, set `limit.context` for that model under
+  `providers.kiro.models` in your OpenCode config.
 - If the list cannot be read, or contains an ID twice, the last good list stays.
 
 ### While Kiro is starting

@@ -18,7 +18,7 @@ CLI build `0.0.0-beta-19271`, are not supported; use `opencode-kiro@0.5.0-beta.5
 there. There is no `engines.opencode` constraint.
 
 0.5.0 was also checked by hand on 2.0.20 and 2.0.22. The changes after 0.5.2 were
-checked with OpenCode 2.5.1 and kiro-cli 3.13.0.
+checked with OpenCode 2.6.7 (earlier builds with 2.5.1) and kiro-cli 3.13.0.
 
 ## Exact pins (v2-sensitive dependencies)
 
@@ -68,7 +68,7 @@ the plugin.
 
 The plugin pins `kiro-acp-ai-provider` `4.0.0` exactly, so a normal install includes it.
 
-Interrupting a turn while a tool runs was tested on OpenCode 2.5.1 with kiro-cli 3.13.0,
+Interrupting a turn while a tool runs was tested on OpenCode 2.6.7 with kiro-cli 3.13.0,
 on both engines, with an unreleased build of SDK 4.0.0.
 
 ## Engine behavior with SDK 4.0.0
