@@ -118,7 +118,8 @@ const plugin: Plugin.Plugin = {
         await registerDiscovery(context, state.discovery, options, engine.report, startup.update, engineProbe),
       )
       state.disposers.push(await registerLogoutDetector(context, logoutDetector, KIRO_PROVIDER_ID))
-      state.disposers.push(await registerRetryGuard(context, createRetryGuard(), KIRO_PROVIDER_ID))
+      const retryGuard = createRetryGuard({ wasInterrupted: turns.wasInterrupted })
+      state.disposers.push(await registerRetryGuard(context, retryGuard, KIRO_PROVIDER_ID))
       state.disposers.push(await registerToolCancellation(context, state.aisdk, turns))
       state.disposers.push(await registerAisdkHook(context, state.aisdk, options, engine, (id) =>
         state.discovery.state?.snapshot?.some((model) => model.modelId === id), startup))

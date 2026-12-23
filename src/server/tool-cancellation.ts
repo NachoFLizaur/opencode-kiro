@@ -8,8 +8,15 @@ export function createHostTurns() {
   const running = new Map<string, { sessionID: string; since: number }>()
   const refused = new Set<string>()
   const requests = new Map<string, number>()
+  const interrupts = new Map<string, number>()
+  const wasInterrupted = (sessionID: string) => Date.now() - (interrupts.get(sessionID) ?? -Infinity) < 5_000
   let cancelling = false
   return {
+    wasInterrupted,
+    interrupted(sessionID: string) {
+      for (const id of interrupts.keys()) if (!wasInterrupted(id)) interrupts.delete(id)
+      interrupts.set(sessionID, Date.now())
+    },
     running,
     refused,
     get cancelling() { return cancelling },

@@ -231,3 +231,37 @@ test("an interrupt leaves a reply that has already begun to the turn cancellatio
   expect(cancelTurn).toHaveBeenCalledOnce()
   expect(signal.aborted).toBe(false)
 })
+
+/** The text the installed SDK ends a cancelled request with. */
+async function cancelledText() {
+  const sdk = await vi.importActual<typeof import("kiro-acp-ai-provider")>("kiro-acp-ai-provider")
+  const model = sdk.createKiroAcp({ cwd: process.cwd(), engine: "v3" }).languageModel("model")
+  const { stream } = await model.doStream({ prompt: [], abortSignal: AbortSignal.abort() })
+  const { value } = await stream.getReader().read()
+  return ((value as { error: Error }).error).message
+}
+
+test.each([
+  { name: "the request it ended is not retried", retry: false },
+  { name: "that request is still recognised just before the limit", after: 4_999, retry: false },
+  { name: "a later cancellation is retried", after: 5_000, retry: true },
+  { name: "a cancellation without an interrupt is retried", event: "none", retry: true },
+  { name: "another session's cancellation is retried", session: "other", retry: true },
+  { name: "another error is retried", message: "Service temporarily unavailable", retry: true },
+  { name: "an ignored late interrupt changes nothing", event: "late", retry: true },
+])("after an interrupt: $name", async ({ after = 0, event = "now", session = "parent", message, retry }) => {
+  const h = await setup({ discover: false })
+  const interrupt = h.interrupted()
+  if (event === "late") {
+    vi.setSystemTime(2_000)
+    await h.send("newer").done
+  }
+  if (event !== "none") h.server.push(interrupt)
+  await flush()
+  vi.setSystemTime(Date.now() + after)
+  const hooks = h.server.raw.session.hook.mock.calls as unknown as Array<[string, (input: object) => Promise<void>]>
+  const input = { sessionID: session, error: { type: "provider.unknown", message: message ?? await cancelledText() },
+    decision: { retry: true, delay: 2_000 } }
+  await hooks.find(([name]) => name === "retry")![1](input)
+  expect(input.decision.retry).toBe(retry)
+})

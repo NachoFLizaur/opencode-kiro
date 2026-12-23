@@ -36,6 +36,7 @@ export function registerInterruptCancellation(
       console.error(`[opencode-kiro] late interrupt of session ${sessionID} ignored; a newer request was already sent`)
       return
     }
+    turns.interrupted(sessionID)
     for (const sdk of resources.ownedSdks) {
       try {
         if (canCancelTurn(sdk)) turns.cancel(() => sdk.cancelTurn({ sessionId: sessionID }))

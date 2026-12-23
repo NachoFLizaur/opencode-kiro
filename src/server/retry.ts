@@ -4,7 +4,8 @@
 // hook with a decision the plugin may override. This module turns it into "do
 // not retry" for: not-logged-in errors, a missing kiro-cli, engine refusals,
 // agent-mode policy refusals, unknown model ids, conversations too large to
-// replay, and the startup queue's own refusals. Every other error keeps the host's proposal.
+// replay, the startup queue's own refusals, and requests that a user interrupt
+// ended. Every other error keeps the host's proposal.
 //
 // Login matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
 // the machine-readable marker (`data.reason`) before the message phrases, and
@@ -91,6 +92,7 @@ export type RetryDecision = { retry: false } | { retry: true; delay: number }
 
 /** the members of the host's SessionRetry input this module reads and writes */
 export interface RetryInput {
+  readonly sessionID?: string
   readonly error: RetryError
   decision: RetryDecision
 }
@@ -100,6 +102,7 @@ export type NotLoggedInMatcher = (value: unknown) => boolean
 export interface RetryGuardDeps {
   /** resolves the not-logged-in matcher; defaults to importing the SDK's */
   loadMatcher?: () => Promise<NotLoggedInMatcher>
+  wasInterrupted?: (sessionID: string) => boolean
 }
 
 export interface RetryGuard {
@@ -161,7 +164,9 @@ export function createRetryGuard(deps: RetryGuardDeps = {}): RetryGuard {
     async decide(input: RetryInput): Promise<void> {
       try {
         const error = input.error
-        if (typeof error?.message === "string" && isPermanent(error.message)) {
+        const interrupted = error?.message === "Request was cancelled by user" &&
+          deps.wasInterrupted?.(input.sessionID ?? "")
+        if (interrupted || (typeof error?.message === "string" && isPermanent(error.message))) {
           input.decision = { retry: false }
           return
         }
