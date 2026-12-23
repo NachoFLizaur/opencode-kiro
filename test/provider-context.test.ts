@@ -107,6 +107,14 @@ test("a configured context window wins over the model limit and stays out of the
   expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ contextWindows: expect.anything() }))
 })
 
+test.each(["v2", "V3", 3])("an ignored engine %j from provider or model settings is logged once", async (value) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  const server = await setupServer({ discover: false })
+  for (let i = 0; i < 2; i++) await server.sdk({ cwd: "/project", engine: value })
+  expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ignoring engine/agent"))
+  expect(createKiroAcp).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ engine: expect.anything() }))
+})
+
 test("a model known only from discovery has no window of its own until one is configured", async () => {
   const server = await setupServer()
   vi.mocked(listModels).mockResolvedValue([{ modelId: "future-model", name: "Future", runtimeEfforts: [] }])

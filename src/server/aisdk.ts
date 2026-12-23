@@ -118,7 +118,6 @@ function sanitizeSettings(options: Record<string, unknown>): Record<string, unkn
   const settings: Record<string, unknown> = {}
   for (const key of SETTINGS_ALLOWLIST) {
     const value = options[key]
-    if (key === "engine" && value !== "v2" && value !== "v3") continue
     if (value !== undefined) settings[key] = value
   }
   return settings
