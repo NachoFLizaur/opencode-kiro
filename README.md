@@ -119,7 +119,7 @@ directory; omit the `options` object entirely to get the defaults.
 | `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
 | `discover` | boolean | `true` | Set `false` to skip the model check at startup. A later login or credential change still starts one, and messages may wait for it. |
 | `engine` | `"v2"` or `"v3"` | SDK default | Since 0.6.0. Omit it to let the SDK choose: v3, with automatic fallback to v2. An invalid value is ignored with one log line. See [Engines](#engines). |
-| `stall` | object | `{ "afterMs": 10000, "live": "reasoning" }` | Stall notice for turns with no model output. `afterMs` is the silence threshold in milliseconds (`0` disables stall detection entirely); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
+| `stall` | object | `{ "afterMs": 300000, "live": "reasoning" }` | Stall notice for turns that wait for the model. It appears when Kiro reports a problem, otherwise after `afterMs` milliseconds of silence (`0` disables stall detection entirely, including Kiro's reports); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
 {
@@ -130,7 +130,7 @@ directory; omit the `options` object entirely to get the defaults.
         "agent": "opencode",
         "mcpTimeout": 45,
         "discover": true,
-        "stall": { "afterMs": 10000, "live": "reasoning" }
+        "stall": { "live": "reasoning" }
       }
     }
   ]
@@ -206,17 +206,21 @@ To force v2:
 
 ### Slow responses
 
-When the Kiro backend is overloaded, kiro-cli retries the request on its own and the
-turn produces no output for a while - a spinner with nothing behind it. The `stall`
-option controls how the plugin surfaces that wait:
+Sometimes Kiro's request to the model pauses, fails or is delayed, and the turn produces no
+output for a while - a spinner with nothing behind it. The `stall` option controls how the
+plugin surfaces that wait:
 
-- **By default** (`afterMs: 10000`, `live: "reasoning"`): after 10 seconds without
-  model output, a short reasoning block appears in the transcript:
-  *"Kiro: no output for 10s - still waiting for output."*
-  It adds a line only when kiro-cli logs an error during the silence, for example
-  *"Kiro: no output for 20s - kiro-cli logged ModelOverloaded; the model may be
+- **By default** (`live: "reasoning"`), a short reasoning block appears in the transcript as
+  soon as Kiro reports a problem, for example
+  *"Kiro: the request to the model is delayed - Kiro reports high load."* or
+  *"Kiro: the model's response paused - waiting for it to resume."*
+  Each different report adds a line.
+- **Without a report**, the block appears only after 300 seconds of silence
+  (`afterMs: 300000`): *"Kiro: no output for 300s - still waiting for output."*
+  It adds a line when kiro-cli logs an error during the silence, for example
+  *"Kiro: no output for 600s - kiro-cli logged ModelOverloaded; the model may be
   overloaded and kiro-cli is retrying."* Other errors are named without that guess.
-  The block closes with *"output resumed after Ns"* or *"turn ended after Ns without
+- **The block closes** with *"output resumed after Ns"* or *"turn ended after Ns without
   further output"*, followed by the logged reason in parentheses when there is one,
   such as `output resumed after Ns (ModelOverloaded)`. The block is separate from the
   model's own reasoning and text; the answer is unaffected. The TUI shows it
@@ -224,8 +228,9 @@ option controls how the plugin surfaces that wait:
   (`session.thinking: "show"` in `cli.json`).
 - **`live: "off"`** means no stall UX in the TUI: no transcript notice and no
   footer/box stall line. Stall metadata is still emitted for other consumers.
-- **`afterMs: 0`** disables stall detection entirely: no transcript notice and no stall
-  metadata. Any other value changes the silence threshold (in milliseconds).
+- **`afterMs: 0`** disables stall detection entirely, including Kiro's reports: no
+  transcript notice and no stall metadata. Any other value changes the silence threshold
+  (in milliseconds).
 
 ```json
 {
@@ -238,10 +243,19 @@ option controls how the plugin surfaces that wait:
 }
 ```
 
-The notice is informational only; it never cancels or retries the turn. The credits
-surfaces do not show it. The texts above are those of `kiro-acp-ai-provider` 4.0.1.
+Kiro is also silent while it writes a long tool call, such as a large file. On v3 the plugin
+cannot tell this from a stall, so a short `afterMs` brings false notices. If your config still
+has `"afterMs": 10000`, the old default, remove it. On v2 the limit is at least 10 minutes
+while a tool call is written.
 
-The reason comes from kiro-cli's own log:
+v3's reports do not say which turn they mean. If several turns of one kiro-cli process wait
+for the model, only the silence threshold applies.
+
+The notice is informational only; it never cancels or retries the turn. The credits
+surfaces do not show it. The behavior and texts above are those of `kiro-acp-ai-provider`
+4.1.0.
+
+The logged reason comes from kiro-cli's own log:
 
 - v3: `kiro.log` in the log directory kiro-cli reports, normally
   `~/.kiro/logs/<start time>-<process id>/`.
@@ -598,8 +612,9 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   metadata; OpenCode persists them key-unwrapped on message parts (`part.native`, or
   `part.state` on 2.0.x), and the TUI plugin sums them per
   assistant message (deduped across parts).
-- **Stall notice and metadata**: the SDK emits the live transcript notice as a
-  reasoning fragment, with a short reason in its closing line when available (see
+- **Stall notice and metadata**: a turn counts as stalled when Kiro reports a problem with
+  its request to the model, or after `afterMs` of silence. The SDK emits the live transcript
+  notice as a reasoning fragment, with a short reason in its closing line when available (see
   [Slow responses](#slow-responses)). A stalled turn's final text or reasoning part
   carries `status` (`{ stalledMs, hint?, reason? }`) in provider metadata for other
   consumers, even with `live: "off"`. The TUI credits surfaces do not render `status`.
@@ -615,7 +630,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
 | Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
 | `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
-| Spinner with no output for a long time | Kiro may be overloaded and kiro-cli may be retrying. After 10 seconds a collapsed reasoning block says that there is no output yet, if the TUI shows thinking; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
+| Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. If the TUI shows thinking, a collapsed reasoning block appears as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |
 | Worked yesterday, broken today | 0.6.0 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.0` spec for reproducible installs. |
