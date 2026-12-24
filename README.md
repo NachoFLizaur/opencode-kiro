@@ -468,6 +468,48 @@ request, and one provider instance (one kiro-cli process) serves every effort le
 switching effort does not start additional kiro-cli processes. Kiro cannot disable
 thinking, so even the lowest level still produces a reasoning trail.
 
+### PDFs
+
+PDFs you attach, and PDFs a tool such as `read` opens, go to Kiro directly. This needs the
+v3 engine and `kiro-acp-ai-provider` 4.1.0 or later.
+
+- **Models with PDF input:** all bundled Claude and GPT models, and Grok 4.7.
+- **Models without:** `auto`, Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen, and models the
+  plugin does not bundle.
+- **Size:** 4.5 MB per PDF, 5 PDFs per message, and about 19 MB of PDFs and images together
+  per message and per Kiro session. When a session would get over that, the SDK starts a new
+  one with the conversation as text. Older PDFs are then no longer attached, and the model
+  is told to open or attach them again.
+- **Pages:** the measured limit is 100 on `gpt-6-luna` and `claude-haiku-4.5`. Expect the same
+  for the other GPT models and Claude models with a 200K context window, which were not
+  measured. `claude-haiku-5.5` read 600 pages.
+- **Cost:** very roughly 1,600 tokens per page on `claude-haiku-5.5` and 4,500 on
+  `gpt-6-luna`, for as long as the PDF is in the context. A long PDF can fill the context;
+  Kiro then compacts the conversation and drops the PDF.
+- **On v2**, also after an automatic fallback to v2, PDFs are not delivered.
+
+If a PDF is not delivered, for example because it is password-protected, or Kiro rejects it as
+damaged or too long, the conversation goes on: the answer explains what was wrong.
+
+To change the inputs of one model, set them in your OpenCode config. The list replaces the
+model's whole list, so leave out `"pdf"` to switch PDFs off:
+
+```json
+{
+  "providers": {
+    "kiro": {
+      "models": {
+        "<exact-model-id>": {
+          "capabilities": { "input": ["text", "image", "pdf"] }
+        }
+      }
+    }
+  }
+}
+```
+
+Any `providers.kiro` block makes OpenCode show the Kiro provider even without a login.
+
 ## Credits in the TUI
 
 Kiro is subscription-metered: requests consume **credits**, and the dollar cost
