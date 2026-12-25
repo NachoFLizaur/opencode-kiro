@@ -500,13 +500,26 @@ v3 engine and `kiro-acp-ai-provider` 4.1.0 or later.
 - **Cost:** very roughly 1,600 tokens per page on `claude-haiku-5.5` and 4,500 on
   `gpt-6-luna`, for as long as the PDF is in the context. A long PDF can fill the context;
   Kiro then compacts the conversation and drops the PDF.
-- **On v2**, also after an automatic fallback to v2, PDFs are not delivered.
+- **On v2** PDFs are not delivered. With `engine: "v2"` OpenCode tells the model
+  "this model does not support pdf input", so the answer may blame the model, but the engine
+  is the reason. After an automatic fallback the model is told "Kiro v2 does not support PDFs".
 
 If a PDF is not delivered, for example because it is password-protected, or Kiro rejects it as
-damaged or too long, the conversation goes on: the answer explains what was wrong.
+damaged or too long, the conversation normally goes on: the answer explains what was wrong.
+Sometimes the turn ends with an error instead:
 
-To change the inputs of one model, set them in your OpenCode config. The list replaces the
-model's whole list, so leave out `"pdf"` to switch PDFs off:
+- **`Kiro refused a PDF of this conversation`**: Kiro rejected it after the answer had
+  started. OpenCode normally tries again by itself; if not, send the message again. If it
+  fails again, remove the message with the PDF or start a new session.
+- **`Session recovery limit exceeded`**: the retry without the PDFs failed too. Send the
+  message again; if that fails, start a new session.
+- **`Input is too long for the selected model`**: the conversation with its PDFs is too large
+  for one request. OpenCode normally compacts it and tries again by itself; if the error
+  stays, run `/compact` or start a new session with fewer PDFs.
+
+To change the inputs of one model, set them in your OpenCode config. The `input` list replaces
+the model's whole list, so leave out `"pdf"` to switch PDFs off. Keep `tools` and `output` as
+shown: some older OpenCode versions, such as 2.0.20, need all three.
 
 ```json
 {
@@ -514,7 +527,7 @@ model's whole list, so leave out `"pdf"` to switch PDFs off:
     "kiro": {
       "models": {
         "<exact-model-id>": {
-          "capabilities": { "input": ["text", "image", "pdf"] }
+          "capabilities": { "tools": true, "input": ["text", "image", "pdf"], "output": ["text"] }
         }
       }
     }
