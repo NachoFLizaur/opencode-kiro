@@ -40,8 +40,9 @@ This release is tested against **OpenCode 2 stable 2.6.7**:
 Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 **Targets OpenCode 2 stable**, with `@opencode/cli@2.6.7` as the reference host and
 kiro-cli 3.13.0. Development builds of 0.6.0 were also checked with OpenCode 2.5.1. Later
-releases are not guaranteed to work. No peer dependency is declared because the host supplies the
-plugin API at runtime.
+releases are not guaranteed to work. OpenCode supplies the plugin API, OpenTUI and Solid at
+runtime, so installing the plugin doesn't install them. The plugin API is not declared as a peer
+dependency; `@opentui/solid` and `solid-js` are optional peers.
 Older hosts, including build `0.0.0-beta-19271` from the
 former CLI package scope, are **not supported by 0.6.1**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
@@ -53,10 +54,6 @@ former CLI package scope, are **not supported by 0.6.1**; use
 | [kiro-cli](https://kiro.dev/docs/cli/) | Must be installed in a directory that `PATH` lists by its absolute path; the project and its `node_modules/.bin` are skipped. Needs a Kiro subscription / AWS Builder ID account |
 | [Node.js](https://nodejs.org) `>= 20` | Enforced via `engines.node`. |
 | OpenCode 2 stable, tested on 2.6.7 | Later releases are not guaranteed to work. See [Compatibility](#compatibility) for the reference host and development pin. This release does not support OpenCode v1. |
-
-OpenTUI 0.5.12 (`@opentui/core`, pulled in by `@opentui/solid`)
-declares `node >=26.4.0`, so an install with `engine-strict` enabled refuses older
-Node versions even though the plugin itself declares `>=20`.
 
 ## Install and configure
 
@@ -316,11 +313,12 @@ with `npm run build` after edits. Options also work with the object form's `pack
 set to this directory path.
 
 **Tarball caveat (`name@file:` only):** if you instead run `npm pack` and configure
-`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.1.tgz`, the colon in the
-installed directory name defeats the host's OpenTUI loader shim. The plugin's slots
-show a contained error notice instead of the credits views; the rest of the TUI
-keeps working. Use the colon-free absolute `dist/` directory example above or a
-registry install (`opencode-kiro@0.6.1`) to avoid this tarball-specific issue.
+`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.1.tgz`, the TUI half does not
+load and OpenCode shows a `Plugin failed` notice, because it does not redirect the
+plugin's OpenTUI and Solid imports to its own copies there. Credits, the engine notice
+and the logout dialog are missing. Login, models and messages work, and so does the rest
+of the TUI. Use the absolute `dist/` directory example above or a registry install
+(`opencode-kiro@0.6.1`) instead.
 
 For package installs, the host resolves the `./server` and `./tui` exports. Each
 entry module exports its own `id`: the server plugin's id is `kiro` and the TUI
@@ -578,17 +576,17 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   desktop, share pages, CLI cost output) shows $0.00 for Kiro sessions because the
   catalog declares Kiro's per-token `cost` as 0 (subscription-metered, no per-token
   pricing). That is expected, not a defect.
-- **`name@file:` tarball installs show a per-slot TUI error.** The colon in a `name@file:`
-  install dirname defeats the host's OpenTUI loader shim; the failure is contained to
-  the plugin's slots (dismissible error notice, host TUI unaffected). Registry
-  installs and the absolute `dist/` directory source avoid that colon-path issue.
+- **`name@file:` tarball installs do not load the TUI half.** OpenCode shows a
+  `Plugin failed` notice, and credits, the engine notice and the logout dialog are
+  missing. Login, models and messages work. Use the absolute `dist/` directory of a
+  repo clone or a registry install.
 - **Reduced toast feedback.** Auth-flow feedback is delivered as connect-flow text
   rather than toasts; this plugin's core deliberately does not depend on the churning
   TUI toast API.
 - **Tested reference host.** 0.6.1 targets OpenCode 2 stable and is tested
-  on 2.6.7; later releases are not guaranteed to work. No peer dependency is
-  declared; the host supplies the plugin API at runtime. The exact development
-  pin is for types and tests only. See [Compatibility](#compatibility).
+  on 2.6.7; later releases are not guaranteed to work. The host supplies the
+  plugin API at runtime, so no peer dependency is declared for it. The exact
+  development pin is for types and tests only. See [Compatibility](#compatibility).
 
 ## How it works
 
@@ -641,7 +639,8 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | Kiro shows connected but prompts fail with Not logged in | Run `kiro-cli login` in a terminal and send the message again; the next message starts a fresh check. If Kiro was disconnected in the meantime, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login** (see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). These failures are not retried. |
 | `No kiro-cli executable on ...` | Install kiro-cli or fix the `PATH` of the OpenCode process. Messages fail at once and are not retried. After an install into a directory already on `PATH`, just send the message again. |
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
-| Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
+| Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. If OpenCode shows a `Plugin failed` notice, see the next row. |
+| `Plugin failed` notice, and `Cannot find package 'solid-js'` in the log | The plugin is installed from a `name@file:` tarball. OpenCode does not redirect the OpenTUI and Solid imports there, so the TUI half does not load. Use the absolute `dist/` directory of a repo clone or a registry install (`opencode-kiro@0.6.1`). |
 | `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
 | Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. If the TUI shows thinking, a collapsed reasoning block appears as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
