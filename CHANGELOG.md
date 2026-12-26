@@ -13,9 +13,10 @@ Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
 ## [0.6.2] - 2026-12-26
 
-Moves the stall notice out of the chat and `kiro-acp-ai-provider` to `4.2.0`. Same tested
-host as 0.6.1, OpenCode 2.6.7, now with kiro-cli 3.14.0. This release is published to npm
-`latest` from `main`. OpenCode v1 users should stay on `opencode-kiro@0.4.0`.
+Adds Claude Sonnet 5.6, and moves the stall notice out of the chat and
+`kiro-acp-ai-provider` to `4.2.0`. Same tested host as 0.6.1, OpenCode 2.6.7, now with
+kiro-cli 3.14.0. This release is published to npm `latest` from `main`. OpenCode v1 users
+should stay on `opencode-kiro@0.4.0`.
 
 ### Compatibility
 
@@ -33,6 +34,12 @@ host as 0.6.1, OpenCode 2.6.7, now with kiro-cli 3.14.0. This release is publish
 
 Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
 releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.2`.
+
+### Added
+
+- Claude Sonnet 5.6 is bundled, with image and PDF input (PDFs on Kiro's v3 engine) and
+  effort levels from `low` to `max`. Kiro lists it as experimental. Whether your account
+  has it depends on your plan, your region and, in an organization, your admin.
 
 ### Changed
 

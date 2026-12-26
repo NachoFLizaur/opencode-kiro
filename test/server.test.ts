@@ -417,7 +417,7 @@ function expectBundledProvider(
       cwd: h.directory, agent: "opencode", mcpTimeout: 45, instance: expect.any(String), ...options,
     },
   })
-  expect(record.models.size).toBe(28)
+  expect(record.models.size).toBe(29)
   expect([...record.models.values()]).toEqual(bundledModelInfos(Provider.ID.make("kiro")))
   return record
 }
@@ -714,7 +714,7 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     h.providerTransform(provider.editor)
     const before = expectBundledProvider(provider, h, { agent: "custom", mcpTimeout: 12, stall })
     expect(add).toHaveBeenCalledTimes(1)
-    expect(add.mock.calls[0]![0].models).toHaveLength(28)
+    expect(add.mock.calls[0]![0].models).toHaveLength(29)
 
     resolveModels([runtime("claude-sonnet-4.6")])
     await flush()
@@ -738,8 +738,8 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
 
     const cleanup = await runSetup(h)
     const first = inputs()
-    expect(first.size).toBe(28)
-    expect(withPdf(first)).toHaveLength(engine === "v2" ? 0 : 20)
+    expect(first.size).toBe(29)
+    expect(withPdf(first)).toHaveLength(engine === "v2" ? 0 : 21)
 
     const reading = engine === "v2" ? ["text", "image"] : ["text", "image", "pdf"]
     const unknown = Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("future-model")).capabilities.input
@@ -1365,7 +1365,7 @@ describe("discovery: provider editor contract", () => {
     expect(add).toHaveBeenCalledTimes(1)
     expect(update.mock.calls).toEqual([["kiro", expect.any(Function)]])
     expect(updateModel).not.toHaveBeenCalled()
-    expect(removeModel).toHaveBeenCalledTimes(result === "empty" ? 28 : 0)
+    expect(removeModel).toHaveBeenCalledTimes(result === "empty" ? 29 : 0)
     expect(h.raw.provider.reload).toHaveBeenCalledTimes(result === "empty" ? 1 : 0)
     await cleanup()
   })
