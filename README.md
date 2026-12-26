@@ -35,15 +35,15 @@ This release is tested against **OpenCode 2 stable 2.6.7**:
 |---|---|---|
 | Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` | |
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
-| Package version | `0.6.0` | |
+| Package version | `0.6.1` | |
 
 Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 **Targets OpenCode 2 stable**, with `@opencode/cli@2.6.7` as the reference host and
-kiro-cli 3.13.0. Development builds were also checked with OpenCode 2.5.1. Later releases
-are not guaranteed to work. No peer dependency is declared because the host supplies the
+kiro-cli 3.13.0. Development builds of 0.6.0 were also checked with OpenCode 2.5.1. Later
+releases are not guaranteed to work. No peer dependency is declared because the host supplies the
 plugin API at runtime.
 Older hosts, including build `0.0.0-beta-19271` from the
-former CLI package scope, are **not supported by 0.6.0**; use
+former CLI package scope, are **not supported by 0.6.1**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
 
 ## Prerequisites
@@ -67,7 +67,7 @@ global `~/.config/opencode/opencode.json`:
 
 ```json
 {
-  "plugins": ["opencode-kiro@0.6.0"]
+  "plugins": ["opencode-kiro@0.6.1"]
 }
 ```
 
@@ -76,7 +76,7 @@ global `~/.config/opencode/opencode.json`:
 > background and marks them outdated; it installs an update only when you trigger
 > one (`opencode2 plugin update`, or the update action in the TUI Plugins dialog)
 > or after the cache is cleared. An exact version is never re-resolved.
-> Use the exact `opencode-kiro@0.6.0` spec.
+> Use the exact `opencode-kiro@0.6.1` spec.
 
 The object form pins the same version and takes the plugin options described in
 [Plugin options](#plugin-options):
@@ -85,7 +85,7 @@ The object form pins the same version and takes the plugin options described in
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.0",
+      "package": "opencode-kiro@0.6.1",
       "options": {}
     }
   ]
@@ -125,7 +125,7 @@ directory; omit the `options` object entirely to get the defaults.
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.0",
+      "package": "opencode-kiro@0.6.1",
       "options": {
         "agent": "opencode",
         "mcpTimeout": 45,
@@ -146,7 +146,7 @@ must be exactly `"off"` or `"reasoning"`. An invalid member is dropped while the
 one is kept, and an object with nothing valid left counts as omitted (defaults apply).
 
 > **Options are honored for configured plugins: npm specs and local directory specs.**
-> The host passes `options` for both `"package": "opencode-kiro@0.6.0"` and
+> The host passes `options` for both `"package": "opencode-kiro@0.6.1"` and
 > `"package": "/absolute/path/to/opencode-kiro/dist"`. Configured `name@file:` tarball
 > installs also receive options. Bundled or built-in plugin loads receive `{}`, so
 > **the defaults always apply there** regardless of what you write in `options`.
@@ -167,7 +167,7 @@ such as `cwd` and `env`, and list the plugin again with its own options.
 
 > The `engine` option exists since 0.6.0. Choosing an engine, the fallback, the engine
 > notice and stopping tools that Kiro cancels need `kiro-acp-ai-provider` 4.0.0 or
-> later. This release pins 4.0.1.
+> later. This release pins 4.1.0.
 
 v2 is Kiro's previous engine and no longer receives new features. The SDK keeps it as
 a fallback for kiro-cli installations that cannot run v3.
@@ -191,7 +191,7 @@ a fallback for kiro-cli installations that cannot run v3.
   after a later message, until three in a row have failed. The status is cleared when the
   Kiro process stops.
 
-The plugin never passes `trustAllTools`. With SDK 4.0, only calls to the session's own
+The plugin never passes `trustAllTools`. With SDK 4, only calls to the session's own
 OpenCode tools are approved, once per call, on both engines.
 
 To force v2:
@@ -199,7 +199,7 @@ To force v2:
 ```json
 {
   "plugins": [
-    { "package": "opencode-kiro@0.6.0", "options": { "engine": "v2" } }
+    { "package": "opencode-kiro@0.6.1", "options": { "engine": "v2" } }
   ]
 }
 ```
@@ -236,7 +236,7 @@ plugin surfaces that wait:
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.0",
+      "package": "opencode-kiro@0.6.1",
       "options": { "stall": { "live": "off" } }
     }
   ]
@@ -285,7 +285,7 @@ activates either:
 
 ```json
 {
-  "plugins": ["opencode-kiro@0.6.0", "-kiro"]
+  "plugins": ["opencode-kiro@0.6.1", "-kiro"]
 }
 ```
 
@@ -316,11 +316,11 @@ with `npm run build` after edits. Options also work with the object form's `pack
 set to this directory path.
 
 **Tarball caveat (`name@file:` only):** if you instead run `npm pack` and configure
-`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.0.tgz`, the colon in the
+`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.1.tgz`, the colon in the
 installed directory name defeats the host's OpenTUI loader shim. The plugin's slots
 show a contained error notice instead of the credits views; the rest of the TUI
 keeps working. Use the colon-free absolute `dist/` directory example above or a
-registry install (`opencode-kiro@0.6.0`) to avoid this tarball-specific issue.
+registry install (`opencode-kiro@0.6.1`) to avoid this tarball-specific issue.
 
 For package installs, the host resolves the `./server` and `./tui` exports. Each
 entry module exports its own `id`: the server plugin's id is `kiro` and the TUI
@@ -488,8 +488,8 @@ PDFs you attach, and PDFs a tool such as `read` opens, go to Kiro directly. This
 v3 engine and `kiro-acp-ai-provider` 4.1.0 or later.
 
 - **Models with PDF input:** all bundled Claude and GPT models, and Grok 4.7.
-- **Models without:** `auto`, Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen, and models the
-  plugin does not bundle.
+- **Models without:** Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen, and models the plugin does
+  not bundle. `auto` has it switched off, because it can pick a model that cannot read PDFs.
 - **Size:** 4.5 MB per PDF, 5 PDFs per message, and about 19 MB of PDFs and images together
   per message and per Kiro session. When a session would get over that, the SDK starts a new
   one with the conversation as text. Older PDFs are then no longer attached, and the model
@@ -585,7 +585,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 - **Reduced toast feedback.** Auth-flow feedback is delivered as connect-flow text
   rather than toasts; this plugin's core deliberately does not depend on the churning
   TUI toast API.
-- **Tested reference host.** 0.6.0 targets OpenCode 2 stable and is tested
+- **Tested reference host.** 0.6.1 targets OpenCode 2 stable and is tested
   on 2.6.7; later releases are not guaranteed to work. No peer dependency is
   declared; the host supplies the plugin API at runtime. The exact development
   pin is for types and tests only. See [Compatibility](#compatibility).
@@ -646,7 +646,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. If the TUI shows thinking, a collapsed reasoning block appears as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |
-| Worked yesterday, broken today | 0.6.0 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.0` spec for reproducible installs. |
+| Worked yesterday, broken today | 0.6.1 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.1` spec for reproducible installs. |
 
 ## Legacy: v1 / OpenCode v1 users (`0.4.0`)
 
@@ -655,7 +655,7 @@ v1 (`opencode >= 1.16.0`). It uses the v1 contract throughout: singular `plugin`
 arrays in `opencode.json` and `tui.json`, the `opencode plugin opencode-kiro`
 installer, and `part.metadata.kiro` credits. Its full documentation is the README at
 the [`v0.4.0` tag](https://github.com/NachoFLizaur/opencode-kiro/tree/v0.4.0).
-Do not install `0.6.0` into an OpenCode v1 setup.
+Do not install `0.6.1` into an OpenCode v1 setup.
 
 ## Development
 
