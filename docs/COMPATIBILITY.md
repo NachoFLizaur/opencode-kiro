@@ -13,7 +13,7 @@ This file records the pins; the same values are asserted against
 | Package version | `0.6.1` |
 
 0.6.1 targets OpenCode 2 stable with the provider-domain plugin contract and
-`@opencode/cli@2.6.7` as the reference host. Older hosts, including the former-scope
+`@opencode/cli@2.6.7` as the reference host. Hosts older than 2.0.4, including the former-scope
 CLI build `0.0.0-beta-19271`, are not supported; use `opencode-kiro@0.5.0-beta.5`
 there. There is no `engines.opencode` constraint.
 

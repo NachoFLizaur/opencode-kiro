@@ -43,7 +43,7 @@ kiro-cli 3.13.0. Development builds of 0.6.0 were also checked with OpenCode 2.5
 releases are not guaranteed to work. OpenCode supplies the plugin API, OpenTUI and Solid at
 runtime, so installing the plugin doesn't install them. The plugin API is not declared as a peer
 dependency; `@opentui/solid` and `solid-js` are optional peers.
-Older hosts, including build `0.0.0-beta-19271` from the
+Hosts older than 2.0.4, including build `0.0.0-beta-19271` from the
 former CLI package scope, are **not supported by 0.6.1**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
 
@@ -226,7 +226,8 @@ plugin surfaces that wait:
   `opencode run --thinking`. `opencode run` without `--thinking` shows nothing. They get
   no block for a session if a TUI on the same server in which any session of its family (its
   parent sessions and all their subagents) was opened confirms the notice within one second,
-  so it must be connected when the stall begins.
+  so it must be connected when the stall begins. Requests without tools, such as titles and
+  summaries, always use the block.
 - **`live: "reasoning"`** always writes that block, also in the TUI. An earlier version of the
   settings example contained this value; remove it to get the line.
 - **The block closes** with *"output resumed after Ns"* or *"turn ended after Ns without
