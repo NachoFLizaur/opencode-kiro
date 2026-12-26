@@ -11,6 +11,53 @@ host per release; later releases are not guaranteed to work. It is published to 
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
+## [0.6.2] - 2026-12-26
+
+Moves the stall notice out of the chat and `kiro-acp-ai-provider` to `4.2.0`. Same tested
+host as 0.6.1, OpenCode 2.6.7, now with kiro-cli 3.14.0. This release is published to npm
+`latest` from `main`. OpenCode v1 users should stay on `opencode-kiro@0.4.0`.
+
+### Compatibility
+
+| Item | Value |
+|---|---|
+| Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
+| Package version | `0.6.2` |
+
+| Package | Pinned version | Where |
+|---|---|---|
+| `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
+| `@opentui/solid` | `0.9.19` | devDependencies (exact; moved from `0.5.12`); optional peer `*`; bundler-external, never bundled |
+| `solid-js` | `1.9.21` | devDependencies (exact; moved from `1.9.12`); optional peer `*`; bundler-external, never bundled |
+| `kiro-acp-ai-provider` | `4.2.0` | dependencies (exact; moved from `4.1.0`) |
+
+Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
+releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.2`.
+
+### Changed
+
+- The stall notice is one line above the prompt in the TUI and is no longer stored in the
+  chat (#9). Clients without the TUI still get it as a reasoning block.
+- If your config has `"live": "reasoning"`, for example from the earlier README, remove it to
+  get the line.
+- OpenTUI and Solid are no longer installed with the plugin, because OpenCode provides both.
+  An install is now 4 packages instead of 106.
+- With a `name@file:` tarball entry in `plugins`, the TUI half no longer loads. Use a normal
+  install or the `dist/` directory of a repo clone.
+
+### Fixed
+
+- When a tool returns an image or a PDF, the credits include the request before it. They were
+  too low.
+- If Kiro's v2 engine reports no credits for a turn, the TUI no longer shows those of the turn
+  before.
+- The docs named OpenCode 2.0 as the oldest version. The plugin needs 2.0.4 or later.
+
+### Security
+
+- `npm audit` reports nothing for an install of the plugin. The earlier reports were about
+  packages that OpenTUI and Solid brought in and that OpenCode didn't load.
+
 ## [0.6.1] - 2026-12-26
 
 Adds PDF input and moves `kiro-acp-ai-provider` to `4.1.0`. Same tested host as 0.6.0,
@@ -878,6 +925,7 @@ v1 plugin contract throughout: singular `plugin` arrays in `opencode.json` and
 `tui.json`, the `opencode plugin opencode-kiro` installer, and `part.metadata.kiro`
 credits. Full documentation: the README at the `v0.4.0` tag.
 
+[0.6.2]: https://www.npmjs.com/package/opencode-kiro/v/0.6.2
 [0.6.1]: https://www.npmjs.com/package/opencode-kiro/v/0.6.1
 [0.6.0]: https://www.npmjs.com/package/opencode-kiro/v/0.6.0
 [0.5.2]: https://www.npmjs.com/package/opencode-kiro/v/0.5.2
