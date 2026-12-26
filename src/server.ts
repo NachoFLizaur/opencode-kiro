@@ -1,4 +1,4 @@
-// Server plugin: setup composition. Registers the engine and startup notices, the
+// Server plugin: setup composition. Registers the engine, startup and stall notices, the
 // Integration/auth flow, the provider transform + discovery lifecycle, the logout
 // detector, the retry guard, tool cancellation, the AISDK hooks and the interrupt
 // listener over one per-location ServerState with an aggregated cleanup
@@ -14,6 +14,7 @@ import { KIRO_PROVIDER_ID, type KiroPluginOptions, registerDiscovery } from "./s
 import { registerInterruptCancellation } from "./server/interrupt.js"
 import { createEngineProbe, createEngineReporter } from "./server/engine.js"
 import { createStartupQueue } from "./server/startup.js"
+import { createStallReporter } from "./server/stall.js"
 import { createStartupReporter } from "./server/startup-notice.js"
 import { createHostTurns, registerToolCancellation } from "./server/tool-cancellation.js"
 import { buildCleanup, createServerState } from "./server/lifecycle.js"
@@ -30,9 +31,10 @@ import { createRetryGuard, registerRetryGuard } from "./server/retry.js"
 // 45, must be a positive finite number of minutes), `discover` (default true),
 // and `stall` (no default: the SDK's stall watchdog defaults apply when it is
 // absent). `stall` is an object with optional `afterMs` (finite number >= 0,
-// where 0 disables the watchdog) and `live` ("off" | "reasoning"); invalid
-// members are dropped individually and an object left empty is treated as
-// absent. Type-invalid values fall back to the defaults and unknown keys are
+// where 0 disables the watchdog) and `live` ("tui" | "reasoning" | "off");
+// "tui" is the default, removed before the SDK (aisdk.ts). A `stall` with any valid
+// member replaces the whole `stall` of the provider settings. Invalid members are dropped
+// individually and an object left empty is treated as absent. Type-invalid values fall back to the defaults and unknown keys are
 // ignored silently (fail open). `trustAllTools` is not exposed.
 // `engine` accepts "v2" or "v3"; unset leaves selection to the SDK.
 function resolveOptions(raw: Record<string, unknown>): KiroPluginOptions {
@@ -53,7 +55,7 @@ function resolveOptions(raw: Record<string, unknown>): KiroPluginOptions {
 }
 
 // `stall` option validation (@since 0.5.0-beta.5). Only a plain object is
-// accepted; each member is kept only when it matches the SDK type, so a
+// accepted; each member is kept only when it is valid, so a
 // partially valid object still forwards its valid members. Returns undefined
 // when nothing valid remains, which keeps the key out of the provider settings.
 function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
@@ -61,12 +63,12 @@ function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
   const { afterMs, live } = raw as Record<string, unknown>
   const stall: NonNullable<KiroPluginOptions["stall"]> = {}
   if (typeof afterMs === "number" && Number.isFinite(afterMs) && afterMs >= 0) stall.afterMs = afterMs
-  if (live === "off" || live === "reasoning") stall.live = live
+  if (live === "tui" || live === "off" || live === "reasoning") stall.live = live
   return Object.keys(stall).length > 0 ? stall : undefined
 }
 
-// setup order: resolve plugin options -> build per-location state -> engine and
-// startup notices (read-only RPC for the TUI) -> registerAuth (Integration `kiro` + Kiro CLI Login OAuth; the transform also
+// setup order: resolve plugin options -> build per-location state -> engine,
+// startup and stall notices (RPC for the TUI) -> registerAuth (Integration `kiro` + Kiro CLI Login OAuth; the transform also
 // publishes the logout stage) -> registerDiscovery (captures cwd from
 // integration.list().location, publishes the bundled models, listens for
 // credential events and, unless `discover` is false, starts one discovery that
@@ -100,10 +102,12 @@ const plugin: Plugin.Plugin = {
     const statusProbe = options.discover ? undefined : engineProbe
     const engine = createEngineReporter(context, { engine: options.engine, probe: statusProbe })
     const startupNotice = createStartupReporter(context)
+    const stalls = createStallReporter(context, () => state.discovery.state?.cwd)
+    state.aisdk.stalled = stalls.report
     const turns = createHostTurns()
     const startup = createStartupQueue(startupNotice.report, turns, () => state.discovery.startupSource)
     const disposeState = buildCleanup(state)
-    const cleanup = () => { startupNotice.dispose(); startup.dispose(); engine.dispose(); return disposeState() }
+    const cleanup = () => { stalls.dispose(); startupNotice.dispose(); startup.dispose(); engine.dispose(); return disposeState() }
     const logoutDetector = createLogoutDetector(state.logout, {
       reload: () => context.integration.reload(),
     })
@@ -111,6 +115,7 @@ const plugin: Plugin.Plugin = {
     try {
       state.disposers.push(await engine.register())
       state.disposers.push(await startupNotice.register())
+      state.disposers.push(await stalls.register())
       state.disposers.push(
         await registerAuth(context, state.auth, state.logout, () => logoutDetector.noteAuthenticated()),
       )

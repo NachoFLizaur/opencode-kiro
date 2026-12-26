@@ -30,6 +30,7 @@ interface PackageJson {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   files?: string[]
 }
 
@@ -177,12 +178,12 @@ describe("dependency pins and installed plugin API", () => {
   test("host-sensitive deps are exact pins", async () => {
     const pkg = await readPkg()
 
-    // exact expected specifier per dependency block; no `^`/`~`/`*`, no dist-tag
+    // exact expected pin per dependency block (peer ranges are checked below); no `^`/`~`/`*`, no dist-tag
     const expected: Array<[Record<string, string> | undefined, string, string]> = [
       [pkg.devDependencies, "@opencode/plugin", "2.0.20"],
-      [pkg.dependencies, "@opentui/solid", "0.5.12"],
-      [pkg.dependencies, "solid-js", "1.9.12"],
-      [pkg.dependencies, "kiro-acp-ai-provider", "4.1.0"],
+      [pkg.devDependencies, "@opentui/solid", "0.9.19"],
+      [pkg.devDependencies, "solid-js", "1.9.21"],
+      [pkg.dependencies, "kiro-acp-ai-provider", "4.2.0"],
     ]
 
     for (const [block, name, version] of expected) {
@@ -195,6 +196,19 @@ describe("dependency pins and installed plugin API", () => {
     // the plugin development pin is an exact 2.0.x release (never a dist-tag):
     // the shape check plus the equality above pins the verified `2.0.20`.
     expect(pkg.devDependencies?.["@opencode/plugin"]).toMatch(/^2\.0\.\d+$/)
+  })
+
+  test("OpenTUI and Solid are optional peers that accept any version", async () => {
+    // OpenCode uses its own copies at runtime, so an install must neither pull
+    // them in nor complain about a version the project already has
+    const pkg = await readPkg()
+
+    for (const name of ["@opentui/solid", "solid-js"]) {
+      expect(pkg.dependencies?.[name], `${name} is not a dependency`).toBeUndefined()
+      expect(pkg.devDependencies?.[name], `${name} development pin`).toMatch(/^\d+\.\d+\.\d+$/)
+      expect(pkg.peerDependencies?.[name], `${name} peer range`).toBe("*")
+      expect(pkg.peerDependenciesMeta?.[name]).toEqual({ optional: true })
+    }
   })
 
   test("installed plugin package has the current exports layout", async () => {
@@ -327,8 +341,8 @@ const hostSensitivePins = async (): Promise<Array<[name: string, version: string
   const pkg = await readPkg()
   return [
     ["@opencode/plugin", pkg.devDependencies?.["@opencode/plugin"] ?? ""],
-    ["@opentui/solid", pkg.dependencies?.["@opentui/solid"] ?? ""],
-    ["solid-js", pkg.dependencies?.["solid-js"] ?? ""],
+    ["@opentui/solid", pkg.devDependencies?.["@opentui/solid"] ?? ""],
+    ["solid-js", pkg.devDependencies?.["solid-js"] ?? ""],
     ["kiro-acp-ai-provider", pkg.dependencies?.["kiro-acp-ai-provider"] ?? ""],
   ]
 }
@@ -388,7 +402,7 @@ describe("packaging and docs invariants", () => {
       { label: "README.md", content: await readFile(join(ROOT, "README.md"), "utf8"), fullPinTable: false },
     ]
 
-    // The host supplies the plugin API at runtime; no peer is declared.
+    // The host supplies the plugin API at runtime; no peer is declared for it.
     expect(pkg.peerDependencies?.["@opencode/plugin"]).toBeUndefined()
 
     for (const [name, version] of pins) {
@@ -623,11 +637,10 @@ describe("repository hygiene", () => {
 describe("packed tarball entry resolution", () => {
   let workDir: string
   let consumerDir: string
-  let installedPluginDir: string
 
   // Single real pack + single hermetic temp-dir install, reused by every test
-  // below. `--cache` points at a throwaway cache; `--omit=peer` remains for
-  // the hermetic install even though this package declares no peers.
+  // below. `--cache` points at a throwaway cache. Peers are not omitted: the
+  // optional ones must stay out of a default install.
   beforeAll(async () => {
     workDir = await mkdtemp(join(tmpdir(), "opencode-kiro-pack-"))
     consumerDir = join(workDir, "consumer")
@@ -646,7 +659,6 @@ describe("packed tarball entry resolution", () => {
       [
         "install",
         tarball,
-        "--omit=peer",
         "--ignore-scripts",
         "--no-audit",
         "--no-fund",
@@ -655,7 +667,6 @@ describe("packed tarball entry resolution", () => {
       ],
       consumerDir,
     )
-    installedPluginDir = join(consumerDir, "node_modules", "opencode-kiro")
   }, 300_000)
 
   afterAll(async () => {
@@ -728,24 +739,26 @@ describe("packed tarball entry resolution", () => {
     expect(JSON.parse(out)).toEqual({ resolved: false, code: "ERR_PACKAGE_PATH_NOT_EXPORTED" })
   }, 30_000)
 
-  test("packed TUI runtime dependencies resolve and setup activates", async () => {
-    // The host installs the tarball into an isolated tree containing only its
-    // declared dependencies, so the TUI entry's lazily-imported view stack must
-    // be resolvable from there and setup() must activate. This requires
-    // @opentui/solid + solid-js to be declared as real `dependencies` (they
-    // stay bundler externals, so dist never inlines them; @opentui/core arrives
-    // transitively via @opentui/solid, which depends on it exactly).
-    const tuiPath = join(installedPluginDir, "dist", "tui.js")
+  test("packed install leaves out OpenTUI and Solid, and setup activates with the host's copies", async () => {
+    const lock = JSON.parse(await readFile(join(consumerDir, "package-lock.json"), "utf8")) as {
+      packages: Record<string, unknown>
+    }
+    const hostPackage = /node_modules\/(@opentui\/[^/]+|solid-js)$/
+    expect(Object.keys(lock.packages).filter((path) => hostPackage.test(path))).toEqual([])
+
+    // OpenCode's loader redirects these imports to its own modules. A resolve hook
+    // stands in for it here, with this repo's node_modules as the host's copies.
+    const hooks = `export const resolve = (specifier, context, next) =>
+      next(specifier, /^(@opentui\\/|solid-js)/.test(specifier)
+        ? { ...context, parentURL: ${JSON.stringify(pathToFileURL(join(ROOT, "package.json")).href)} }
+        : context)`
     const out = await nodeProbe(
       consumerDir,
-      `import { createRequire } from "node:module";
-       const req = createRequire(${JSON.stringify(tuiPath)});
-       const result = { resolved: {}, activated: false, error: null };
-       for (const dep of ["@opentui/solid", "solid-js"]) {
-         try { req.resolve(dep); result.resolved[dep] = true } catch { result.resolved[dep] = false }
-       }
+      `import { register } from "node:module";
+       const mod = await import("opencode-kiro/tui"); // loads before any redirect exists
+       register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hooks)}`)});
+       const result = { activated: false, error: null };
        try {
-         const mod = await import("opencode-kiro/tui");
          // minimal host-shaped TUI context (host always supplies data + ui)
          const context = {
            data: { on: () => () => {}, session: { message: { list: () => [] } } },
@@ -760,10 +773,6 @@ describe("packed tarball entry resolution", () => {
        console.log(JSON.stringify(result));`,
     )
 
-    expect(JSON.parse(out)).toEqual({
-      resolved: { "@opentui/solid": true, "solid-js": true },
-      activated: true,
-      error: null,
-    })
+    expect(JSON.parse(out)).toEqual({ activated: true, error: null })
   }, 30_000)
 })

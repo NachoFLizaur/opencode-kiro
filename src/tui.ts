@@ -1,13 +1,15 @@
-// TUI plugin: appends the Kiro credits surfaces and replaces nothing. Two additive slot
-// claims: `sidebar.content` (credits box: "Kiro" header + formatted total) and
+// TUI plugin: appends the Kiro credits surfaces and the stall line and replaces nothing. Two
+// additive slot claims for credits: `sidebar.content` (credits box: "Kiro" header + formatted total) and
 // `prompt.footer.status` (compact chip with the same total + unit, after the host's status
 // content). Credits come from durable messages via `context.data.session.message.list` plus a
 // transient store fed by `session.text.ended` and `session.reasoning.ended` events: the host's
 // live reducer drops their `native` or `state` for text-only responses, so the transient store is a
 // live overlay and the durable value wins on reconcile. `context.data.session.message.sync` is
-// never forced.
+// never forced. A third claim, `session.composer.top`, shows the notice of a stalled turn in
+// its session (tui/stall.ts); for sessions opened here the server half is told, so the
+// transcript block is left out.
 //
-// A third listener, `integration.updated`, watches the `kiroLoggedOut` flag the server plugin
+// Another listener, `integration.updated`, watches the `kiroLoggedOut` flag the server plugin
 // writes on the kiro integration and offers to reconnect (tui/logout.ts): the stale credential
 // is removed and the connect flow opened, so the host hides Kiro models until the user logs in.
 //
@@ -98,11 +100,15 @@ const plugin: Plugin.Definition = {
       { createCreditsChipView },
       { createSignal },
       { watchNotices },
+      { watchStalls },
+      { createStallView },
     ] = await Promise.all([
       import("./tui/credits-box-view.js"),
       import("./tui/credits-chip-view.js"),
       import("solid-js"),
       import("./tui/engine.js"),
+      import("./tui/stall.js"),
+      import("./tui/stall-view.js"),
     ])
 
     // Transient writes go into a plain Map (not reactive); this signal makes render-path
@@ -180,6 +186,17 @@ const plugin: Plugin.Definition = {
       },
     })
     disposers.push(unregisterChip)
+
+    if (typeof context.client?.rpc === "function") {
+      const stalls = watchStalls(context)
+      disposers.push(stalls.dispose)
+      disposers.push(context.ui.slot({
+        append: "session.composer.top",
+        // A claim renders once while its input stays reactive, so sessionID is read on every run.
+        render: (props) =>
+          createStallView(stalls.follow(() => props.sessionID), () => readThemeTokens(context.theme)) as unknown as JSX.Element,
+      }))
+    }
 
     return async () => {
       if (disposed) return

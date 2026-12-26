@@ -1,6 +1,6 @@
 # opencode-kiro
 
-> **0.6.x is the stable OpenCode 2 line**, tested on **2.6.7**.
+> **0.6.x is the stable OpenCode 2 line**, tested on **2.6.7**. The oldest version that works is 2.0.4.
 > **OpenCode v1 users should pin `opencode-kiro@0.4.0`.**
 > See [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md) for exact pins and the tested OpenCode SHA.
 
@@ -35,15 +35,16 @@ This release is tested against **OpenCode 2 stable 2.6.7**:
 |---|---|---|
 | Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` | |
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
-| Package version | `0.6.1` | |
+| Package version | `0.6.2` | |
 
 Full pin table and verification steps: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 **Targets OpenCode 2 stable**, with `@opencode/cli@2.6.7` as the reference host and
-kiro-cli 3.13.0. Development builds of 0.6.0 were also checked with OpenCode 2.5.1. Later
-releases are not guaranteed to work. No peer dependency is declared because the host supplies the
-plugin API at runtime.
-Older hosts, including build `0.0.0-beta-19271` from the
-former CLI package scope, are **not supported by 0.6.1**; use
+kiro-cli 3.14.0. Development builds of 0.6.0 were also checked with OpenCode 2.5.1. Later
+releases are not guaranteed to work. OpenCode supplies the plugin API, OpenTUI and Solid at
+runtime, so installing the plugin doesn't install them. The plugin API is not declared as a peer
+dependency; `@opentui/solid` and `solid-js` are optional peers.
+Hosts older than 2.0.4, including build `0.0.0-beta-19271` from the
+former CLI package scope, are **not supported by 0.6.2**; use
 `opencode-kiro@0.5.0-beta.5` on those hosts. There is no `engines.opencode` constraint.
 
 ## Prerequisites
@@ -54,10 +55,6 @@ former CLI package scope, are **not supported by 0.6.1**; use
 | [Node.js](https://nodejs.org) `>= 20` | Enforced via `engines.node`. |
 | OpenCode 2 stable, tested on 2.6.7 | Later releases are not guaranteed to work. See [Compatibility](#compatibility) for the reference host and development pin. This release does not support OpenCode v1. |
 
-OpenTUI 0.5.12 (`@opentui/core`, pulled in by `@opentui/solid`)
-declares `node >=26.4.0`, so an install with `engine-strict` enabled refuses older
-Node versions even though the plugin itself declares `>=20`.
-
 ## Install and configure
 
 **One config entry — that's the whole setup.** Add the package to the **`plugins`**
@@ -67,7 +64,7 @@ global `~/.config/opencode/opencode.json`:
 
 ```json
 {
-  "plugins": ["opencode-kiro@0.6.1"]
+  "plugins": ["opencode-kiro@0.6.2"]
 }
 ```
 
@@ -76,7 +73,7 @@ global `~/.config/opencode/opencode.json`:
 > background and marks them outdated; it installs an update only when you trigger
 > one (`opencode2 plugin update`, or the update action in the TUI Plugins dialog)
 > or after the cache is cleared. An exact version is never re-resolved.
-> Use the exact `opencode-kiro@0.6.1` spec.
+> Use the exact `opencode-kiro@0.6.2` spec.
 
 The object form pins the same version and takes the plugin options described in
 [Plugin options](#plugin-options):
@@ -85,7 +82,7 @@ The object form pins the same version and takes the plugin options described in
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.1",
+      "package": "opencode-kiro@0.6.2",
       "options": {}
     }
   ]
@@ -119,18 +116,18 @@ directory; omit the `options` object entirely to get the defaults.
 | `mcpTimeout` | number | `45` | Longest time one tool call may run, in **minutes**. When it expires, the whole OpenCode run stops; see [Interrupting a turn](#interrupting-a-turn). |
 | `discover` | boolean | `true` | Set `false` to skip the model check at startup. A later login or credential change still starts one, and messages may wait for it. |
 | `engine` | `"v2"` or `"v3"` | SDK default | Since 0.6.0. Omit it to let the SDK choose: v3, with automatic fallback to v2. An invalid value is ignored with one log line. See [Engines](#engines). |
-| `stall` | object | `{ "afterMs": 300000, "live": "reasoning" }` | Stall notice for turns that wait for the model. It appears when Kiro reports a problem, otherwise after `afterMs` milliseconds of silence (`0` disables stall detection entirely, including Kiro's reports); `live` is `"reasoning"` (live notice in the transcript, visible only when thinking is shown) or `"off"` (no stall UX in the TUI; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
+| `stall` | object | `{ "afterMs": 300000, "live": "tui" }` | Stall notice for turns that wait for the model. It appears when Kiro reports a problem, otherwise after `afterMs` milliseconds of silence (`0` disables stall detection entirely, including Kiro's reports); `live` is `"tui"` (one line above the prompt in the TUI; a reasoning block in the transcript where no TUI shows it), `"reasoning"` (always the block, visible only when thinking is shown) or `"off"` (no notice; metadata still emitted for other consumers). See [Slow responses](#slow-responses). |
 
 ```json
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.1",
+      "package": "opencode-kiro@0.6.2",
       "options": {
         "agent": "opencode",
         "mcpTimeout": 45,
         "discover": true,
-        "stall": { "live": "reasoning" }
+        "stall": { "live": "tui" }
       }
     }
   ]
@@ -142,11 +139,12 @@ contract per option: `mcpTimeout` must be a positive number of minutes; zero, ne
 or non-numeric values fall back to the default (`45`); an empty `agent` string falls
 back to `"opencode"`. `stall` must be an object; both members are optional and each is
 checked on its own - `afterMs` must be a number of milliseconds of `0` or more, `live`
-must be exactly `"off"` or `"reasoning"`. An invalid member is dropped while the valid
+must be exactly `"tui"`, `"reasoning"` or `"off"`. An invalid member is dropped while the valid
 one is kept, and an object with nothing valid left counts as omitted (defaults apply).
+Otherwise it replaces the whole `stall` of the Kiro provider settings, including its `afterMs`.
 
 > **Options are honored for configured plugins: npm specs and local directory specs.**
-> The host passes `options` for both `"package": "opencode-kiro@0.6.1"` and
+> The host passes `options` for both `"package": "opencode-kiro@0.6.2"` and
 > `"package": "/absolute/path/to/opencode-kiro/dist"`. Configured `name@file:` tarball
 > installs also receive options. Bundled or built-in plugin loads receive `{}`, so
 > **the defaults always apply there** regardless of what you write in `options`.
@@ -167,7 +165,7 @@ such as `cwd` and `env`, and list the plugin again with its own options.
 
 > The `engine` option exists since 0.6.0. Choosing an engine, the fallback, the engine
 > notice and stopping tools that Kiro cancels need `kiro-acp-ai-provider` 4.0.0 or
-> later. This release pins 4.1.0.
+> later. This release pins 4.2.0.
 
 v2 is Kiro's previous engine and no longer receives new features. The SDK keeps it as
 a fallback for kiro-cli installations that cannot run v3.
@@ -199,7 +197,7 @@ To force v2:
 ```json
 {
   "plugins": [
-    { "package": "opencode-kiro@0.6.1", "options": { "engine": "v2" } }
+    { "package": "opencode-kiro@0.6.2", "options": { "engine": "v2" } }
   ]
 }
 ```
@@ -210,33 +208,45 @@ Sometimes Kiro's request to the model pauses, fails or is delayed, and the turn 
 output for a while - a spinner with nothing behind it. The `stall` option controls how the
 plugin surfaces that wait:
 
-- **By default** (`live: "reasoning"`), a short reasoning block appears in the transcript as
+- **By default** (`live: "tui"`), the TUI shows one line directly above the prompt as
   soon as Kiro reports a problem, for example
   *"Kiro: the request to the model is delayed - Kiro reports high load."* or
   *"Kiro: the model's response paused - waiting for it to resume."*
-  Each different report adds a line.
-- **Without a report**, the block appears only after 300 seconds of silence
+  A different report replaces the text, and the line disappears when output resumes or the
+  turn ends. It appears in the session that waits, so a subagent's notice is in the
+  subagent's session. The transcript stays unchanged.
+- **Without a report**, the notice appears only after 300 seconds of silence
   (`afterMs: 300000`): *"Kiro: no output for 300s - still waiting for output."*
-  It adds a line when kiro-cli logs an error during the silence, for example
+  In the TUI line the seconds are updated every `afterMs`; the block gets no new line for that.
+  The text changes when kiro-cli logs an error during the silence, for example
   *"Kiro: no output for 600s - kiro-cli logged ModelOverloaded; the model may be
   overloaded and kiro-cli is retrying."* Other errors are named without that guess.
+- **Other clients** get the notice as a short reasoning block in the transcript, to which each
+  different notice adds a line: the desktop app, the web app, `opencode mini`, ACP clients and
+  `opencode run --thinking`. `opencode run` without `--thinking` shows nothing. They get
+  no block for a session if a TUI on the same server in which any session of its family (its
+  parent sessions and all their subagents) was opened confirms the notice within one second,
+  so it must be connected when the stall begins. Requests without tools, such as titles and
+  summaries, always use the block.
+- **`live: "reasoning"`** always writes that block, also in the TUI. An earlier version of the
+  settings example contained this value; remove it to get the line.
 - **The block closes** with *"output resumed after Ns"* or *"turn ended after Ns without
   further output"*, followed by the logged reason in parentheses when there is one,
   such as `output resumed after Ns (ModelOverloaded)`. The block is separate from the
   model's own reasoning and text; the answer is unaffected. The TUI shows it
   **collapsed by default (click to expand)**, and only when it shows thinking
   (`session.thinking: "show"` in `cli.json`).
-- **`live: "off"`** means no stall UX in the TUI: no transcript notice and no
-  footer/box stall line. Stall metadata is still emitted for other consumers.
+- **`live: "off"`** means no stall UX: neither the line nor the block. Stall metadata is
+  still emitted for other consumers.
 - **`afterMs: 0`** disables stall detection entirely, including Kiro's reports: no
-  transcript notice and no stall metadata. Any other value changes the silence threshold
+  notice and no stall metadata. Any other value changes the silence threshold
   (in milliseconds).
 
 ```json
 {
   "plugins": [
     {
-      "package": "opencode-kiro@0.6.1",
+      "package": "opencode-kiro@0.6.2",
       "options": { "stall": { "live": "off" } }
     }
   ]
@@ -252,8 +262,8 @@ v3's reports do not say which turn they mean. If several turns of one kiro-cli p
 for the model, only the silence threshold applies.
 
 The notice is informational only; it never cancels or retries the turn. The credits
-surfaces do not show it. The behavior and texts above are those of `kiro-acp-ai-provider`
-4.1.0.
+surfaces do not show it. The line needs `kiro-acp-ai-provider` 4.2.0 or later; with an older
+version every client gets the block. The texts above are those of 4.2.0.
 
 The logged reason comes from kiro-cli's own log:
 
@@ -285,7 +295,7 @@ activates either:
 
 ```json
 {
-  "plugins": ["opencode-kiro@0.6.1", "-kiro"]
+  "plugins": ["opencode-kiro@0.6.2", "-kiro"]
 }
 ```
 
@@ -316,11 +326,12 @@ with `npm run build` after edits. Options also work with the object form's `pack
 set to this directory path.
 
 **Tarball caveat (`name@file:` only):** if you instead run `npm pack` and configure
-`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.1.tgz`, the colon in the
-installed directory name defeats the host's OpenTUI loader shim. The plugin's slots
-show a contained error notice instead of the credits views; the rest of the TUI
-keeps working. Use the colon-free absolute `dist/` directory example above or a
-registry install (`opencode-kiro@0.6.1`) to avoid this tarball-specific issue.
+`opencode-kiro@file:/absolute/path/to/opencode-kiro-0.6.2.tgz`, the TUI half does not
+load and OpenCode shows a `Plugin failed` notice, because it does not redirect the
+plugin's OpenTUI and Solid imports to its own copies there. Credits, the engine notice
+and the logout dialog are missing. Login, models and messages work, and so does the rest
+of the TUI. Use the absolute `dist/` directory example above or a registry install
+(`opencode-kiro@0.6.2`) instead.
 
 For package installs, the host resolves the `./server` and `./tui` exports. Each
 entry module exports its own `id`: the server plugin's id is `kiro` and the TUI
@@ -566,6 +577,8 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 
 ## Known limitations
 
+- After you reopen a session, the TUI adds up only the credits of the messages that OpenCode
+  has loaded, at first the newest 20. In a longer session the total is then too low.
 - If Kiro compacts its own session during a long run of tool calls, OpenCode's
   instructions can be missing for the rest of that turn. They are sent again with the
   next message.
@@ -578,17 +591,17 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   desktop, share pages, CLI cost output) shows $0.00 for Kiro sessions because the
   catalog declares Kiro's per-token `cost` as 0 (subscription-metered, no per-token
   pricing). That is expected, not a defect.
-- **`name@file:` tarball installs show a per-slot TUI error.** The colon in a `name@file:`
-  install dirname defeats the host's OpenTUI loader shim; the failure is contained to
-  the plugin's slots (dismissible error notice, host TUI unaffected). Registry
-  installs and the absolute `dist/` directory source avoid that colon-path issue.
+- **`name@file:` tarball installs do not load the TUI half.** OpenCode shows a
+  `Plugin failed` notice, and credits, the engine notice and the logout dialog are
+  missing. Login, models and messages work. Use the absolute `dist/` directory of a
+  repo clone or a registry install.
 - **Reduced toast feedback.** Auth-flow feedback is delivered as connect-flow text
   rather than toasts; this plugin's core deliberately does not depend on the churning
   TUI toast API.
-- **Tested reference host.** 0.6.1 targets OpenCode 2 stable and is tested
-  on 2.6.7; later releases are not guaranteed to work. No peer dependency is
-  declared; the host supplies the plugin API at runtime. The exact development
-  pin is for types and tests only. See [Compatibility](#compatibility).
+- **Tested reference host.** 0.6.2 targets OpenCode 2 stable and is tested
+  on 2.6.7; later releases are not guaranteed to work. The host supplies the
+  plugin API at runtime, so no peer dependency is declared for it. The exact
+  development pin is for types and tests only. See [Compatibility](#compatibility).
 
 ## How it works
 
@@ -626,9 +639,11 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
   `part.state` on 2.0.x), and the TUI plugin sums them per
   assistant message (deduped across parts).
 - **Stall notice and metadata**: a turn counts as stalled when Kiro reports a problem with
-  its request to the model, or after `afterMs` of silence. The SDK emits the live transcript
-  notice as a reasoning fragment, with a short reason in its closing line when available (see
-  [Slow responses](#slow-responses)). A stalled turn's final text or reasoning part
+  its request to the model, or after `afterMs` of silence. The SDK reports
+  the stall to the plugin, whose server half offers it to connected TUIs. If a TUI in which any
+  session of the family was opened confirms it within a second, the transcript stays
+  unchanged; otherwise the SDK emits the notice as a reasoning fragment, with a short reason in
+  its closing line when available (see [Slow responses](#slow-responses)). A stalled turn's final text or reasoning part
   carries `status` (`{ stalledMs, hint?, reason? }`) in provider metadata for other
   consumers, even with `live: "off"`. The TUI credits surfaces do not render `status`.
 
@@ -641,12 +656,13 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 | Kiro shows connected but prompts fail with Not logged in | Run `kiro-cli login` in a terminal and send the message again; the next message starts a fresh check. If Kiro was disconnected in the meantime, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login** (see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). These failures are not retried. |
 | `No kiro-cli executable on ...` | Install kiro-cli or fix the `PATH` of the OpenCode process. Messages fail at once and are not retried. After an install into a directory already on `PATH`, just send the message again. |
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
-| Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. For `name@file:` tarball installs, a contained per-slot error notice instead of the credits views is the known colon-path caveat; use an absolute built `dist/` directory or a registry install. |
+| Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. If OpenCode shows a `Plugin failed` notice, see the next row. |
+| `Plugin failed` notice, and `Cannot find package 'solid-js'` in the log | The plugin is installed from a `name@file:` tarball. OpenCode does not redirect the OpenTUI and Solid imports there, so the TUI half does not load. Use the absolute `dist/` directory of a repo clone or a registry install (`opencode-kiro@0.6.2`). |
 | `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
-| Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. If the TUI shows thinking, a collapsed reasoning block appears as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
+| Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. A line above the prompt says so as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one. Other clients, and the TUI with `live: "reasoning"`, have a reasoning block instead, visible only when thinking is shown (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
 | Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |
-| Worked yesterday, broken today | 0.6.1 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.1` spec for reproducible installs. |
+| Worked yesterday, broken today | 0.6.2 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.2` spec for reproducible installs. |
 
 ## Legacy: v1 / OpenCode v1 users (`0.4.0`)
 
@@ -655,7 +671,7 @@ v1 (`opencode >= 1.16.0`). It uses the v1 contract throughout: singular `plugin`
 arrays in `opencode.json` and `tui.json`, the `opencode plugin opencode-kiro`
 installer, and `part.metadata.kiro` credits. Its full documentation is the README at
 the [`v0.4.0` tag](https://github.com/NachoFLizaur/opencode-kiro/tree/v0.4.0).
-Do not install `0.6.1` into an OpenCode v1 setup.
+Do not install `0.6.2` into an OpenCode v1 setup.
 
 ## Development
 

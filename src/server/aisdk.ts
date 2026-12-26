@@ -23,6 +23,7 @@ import { KIRO_PROVIDER_ID, type KiroPluginOptions, UNKNOWN_CONTEXT } from "./dis
 import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
+import type { StallEvent } from "./stall.js"
 import { cancelled, modelUnavailable } from "./startup.js"
 
 // bare package name — core normalizes `Provider.Info.package`
@@ -69,6 +70,7 @@ export interface AisdkResources {
   cache: Map<string, KiroACPProvider>
   disposeHooks: Array<() => Promise<void>>
   toolCancelled?: (callId: string) => void
+  stalled?: (event: StallEvent) => boolean | Promise<boolean>
 }
 
 export function createAisdkResources(): AisdkResources {
@@ -118,10 +120,17 @@ const SETTINGS_ALLOWLIST = [
 function sanitizeSettings(options: Record<string, unknown>): Record<string, unknown> {
   const settings: Record<string, unknown> = {}
   for (const key of SETTINGS_ALLOWLIST) {
-    const value = options[key]
+    const value = key === "stall" ? sdkStall(options[key]) : options[key]
     if (value !== undefined) settings[key] = value
   }
   return settings
+}
+
+// `live: "tui"` is this plugin's own default; the SDK knows only "reasoning" and "off".
+function sdkStall(value: unknown): unknown {
+  if ((value as { live?: unknown } | null | undefined)?.live !== "tui") return value
+  const { live: _live, ...stall } = value as Record<string, unknown>
+  return Object.keys(stall).length > 0 ? stall : undefined
 }
 
 const isWindow = (value: unknown): value is number =>
@@ -208,11 +217,17 @@ export async function registerAisdkHook(
         if (sdk === undefined) {
           sdk = createKiroAcp(settings as KiroACPProviderSettings)
           resources.ownedSdks.add(sdk)
-          const cancellable = sdk as KiroACPProvider & {
+          const observable = sdk as KiroACPProvider & {
             onToolCallCancelled?: (listener: (callId: string) => void) => () => void
+            onStall?: (listener: (event: StallEvent) => boolean | Promise<boolean>) => () => void
           }
-          if (typeof cancellable.onToolCallCancelled === "function") {
-            const unsubscribe = cancellable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
+          if (typeof observable.onToolCallCancelled === "function") {
+            const unsubscribe = observable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
+            resources.disposeHooks.push(async () => { unsubscribe() })
+          }
+          const live = (sanitized.stall as { live?: unknown } | null | undefined)?.live
+          if (typeof observable.onStall === "function" && live !== "reasoning" && live !== "off") {
+            const unsubscribe = observable.onStall((event) => resources.stalled?.(event) ?? false)
             resources.disposeHooks.push(async () => { unsubscribe() })
           }
           if (key !== undefined) resources.cache.set(key, sdk)

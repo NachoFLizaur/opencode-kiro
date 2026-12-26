@@ -44,7 +44,8 @@ function asString(value: unknown): string {
 // derivation is strictly better than a user-supplied path.
 //
 // `stall` mirrors the SDK's `KiroACPProviderSettings.stall` (stall watchdog:
-// `afterMs` silence threshold, `live` channel for the notice). It is optional
+// `afterMs` silence threshold, `live` channel for the notice) plus `live: "tui"`,
+// which the `sdk` hook removes before the SDK sees it. It is optional
 // end to end: when the user sets nothing it stays undefined and is omitted
 // from the emitted provider settings, so the SDK defaults apply.
 // @since 0.5.0-beta.5 (`stall`)
@@ -53,7 +54,7 @@ export interface KiroPluginOptions {
   mcpTimeout: number
   discover: boolean
   engine?: "v2" | "v3"
-  stall?: NonNullable<KiroACPProviderSettings["stall"]>
+  stall?: { afterMs?: number; live?: NonNullable<KiroACPProviderSettings["stall"]>["live"] | "tui" }
 }
 
 // per-location discovery state, created during `src/server.ts` setup. `cwd`

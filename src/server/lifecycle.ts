@@ -1,8 +1,10 @@
 // Per-location server state + aggregated idempotent cleanup builder.
 //
 // One setup call = one location = one ServerState instance. Nothing in the
-// server modules is module-global except pure helpers and constants — the host
-// may invoke setup once per location, and each invocation owns its resources.
+// server modules is module-global except pure helpers, constants and the shared
+// map of open stalls (stall.ts), from which each instance removes its own
+// entries — the host may invoke setup once per location, and each invocation
+// owns its resources.
 //
 // The state consolidates everything the auth, discovery, and aisdk modules
 // track, via the typed resource records those modules own (kept nested rather
