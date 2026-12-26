@@ -21,7 +21,7 @@ beforeEach(() => {
   }) as unknown as KiroACPProvider)
 })
 
-test("an empty host catalogue has 28 configured Kiro routes before discovery answers", async () => {
+test("an empty host catalogue has 29 configured Kiro routes before discovery answers", async () => {
   vi.mocked(listModels).mockReturnValue(new Promise(() => {}))
   const server = await setupServer()
   const catalog = providerEditor()
@@ -63,6 +63,18 @@ test("account discovery removes stale bundled entries and adds new model ids wit
   expect(createKiroAcp).toHaveBeenCalledOnce()
   const result = await oldModel.doStream({ prompt: [] })
   await expect(result.stream.getReader().read()).rejects.toThrow('Kiro model "grok-4.7" is not available for the connected account')
+})
+
+test.each([true, false])("Claude Sonnet 5.6 keeps its bundled data only when the account has it: %s", async (listed) => {
+  vi.mocked(listModels).mockResolvedValue([
+    { modelId: listed ? "claude-sonnet-5.6" : "claude-sonnet-5.5", name: "Sonnet", runtimeEfforts: [] },
+  ])
+  const server = await setupServer()
+  const catalog = providerEditor()
+  server.transform(catalog.editor)
+  const model = catalog.records.get("kiro")!.models.get("claude-sonnet-5.6")
+  expect(model?.limit).toEqual(listed ? { context: 1_000_000, output: 64_000 } : undefined)
+  expect(model?.capabilities.input).toEqual(listed ? ["text", "image", "pdf"] : undefined)
 })
 
 test("an authoritative empty inventory removes the bundled account model list", async () => {

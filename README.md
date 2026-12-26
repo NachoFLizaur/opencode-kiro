@@ -10,7 +10,7 @@ The plugin supplies:
 
 - **Auth** via the official `kiro-cli` login flow: it registers the `kiro` integration
   with a **Kiro CLI Login** OAuth method (`opencode auth login`)
-- **Models at startup**: 28 bundled Kiro models supply routes before discovery.
+- **Models at startup**: 29 bundled Kiro models supply routes before discovery.
   After auth, Kiro's live account inventory replaces that list and supplies its
   runtime reasoning-effort variants
 - **Provider ownership**: an AISDK hook constructs the provider from
@@ -401,7 +401,7 @@ If the connection was removed, use `/connect`, select **Kiro**, and choose
 
 ## Models
 
-The plugin bundles 28 Kiro models with context and output limits, modalities and effort
+The plugin bundles 29 Kiro models with context and output limits, modalities and effort
 variants, so they are available at once, even without a models.dev catalogue. An
 existing `kiro` entry in a local catalogue is replaced; its provider settings are kept.
 

@@ -28,6 +28,7 @@ const IDS = [
   "claude-sonnet-4.6",
   "claude-sonnet-5",
   "claude-sonnet-5.5",
+  "claude-sonnet-5.6",
   "deepseek-3.2",
   "glm-5",
   "gpt-5.6-luna",
@@ -68,6 +69,7 @@ const PDF_IDS = [
   "claude-sonnet-4.6",
   "claude-sonnet-5",
   "claude-sonnet-5.5",
+  "claude-sonnet-5.6",
   "gpt-5.6-luna",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
@@ -99,10 +101,10 @@ describe("Kiro model files", () => {
 })
 
 describe("bundled Kiro models", () => {
-  test("pins the twenty-eight unique ids in order and excludes runtime-only models", () => {
+  test("pins the twenty-nine unique ids in order and excludes runtime-only models", () => {
     const ids = BUNDLED_KIRO_MODELS.map((entry) => entry.id)
     expect(ids).toEqual(IDS)
-    expect(new Set(ids).size).toBe(28)
+    expect(new Set(ids).size).toBe(29)
     expect(ids).not.toContain("future-model")
   })
 
@@ -206,6 +208,12 @@ describe("bundled Kiro models", () => {
       context: 1000000,
       output: 64000,
     })
+    expect(entries.get("claude-sonnet-5.6")).toEqual({
+      id: "claude-sonnet-5.6", name: "Claude Sonnet 5.6", family: "claude-sonnet", releaseDate: "2026-12-21",
+      temperature: false, toolCall: true, context: 1000000, output: 64000,
+      inputModalities: ["text", "image", "pdf"], outputModalities: ["text"],
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+    })
     expect(entries.get("claude-sonnet-5")).toMatchObject({ releaseDate: "2026-06-29", output: 64000 })
     for (const id of ["claude-opus-4.8", "claude-opus-5"]) {
       expect(entries.get(id)).toMatchObject({ context: 1000000, output: 64000 })
@@ -257,7 +265,7 @@ describe("bundled Kiro models", () => {
     expect(entries.get("minimax-m2.5")).toMatchObject({ family: "minimax-m", context: 196000, output: 8192 })
   })
 
-  test("exactly twenty models accept PDFs", () => {
+  test("exactly twenty-one models accept PDFs", () => {
     const accepting = BUNDLED_KIRO_MODELS.filter((entry) => entry.inputModalities.includes("pdf"))
     expect(accepting.map((entry) => entry.id)).toEqual(PDF_IDS)
     for (const entry of accepting) expect(entry.inputModalities).toEqual(["text", "image", "pdf"])
