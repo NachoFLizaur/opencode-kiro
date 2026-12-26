@@ -63,6 +63,7 @@ the plugin.
 | Interrupting an OpenCode session stops its Kiro turn | 0.6.0 or later | 2.0.21 or later | 4.0.0 |
 | A tool call that Kiro cancels stops the OpenCode run | 0.6.0 or later | a version with plugin tool hooks and session interrupt | 4.0.0 |
 | Bundled models, first messages wait for startup | 0.6.0 or later | 2.0.4 or later | any |
+| Stall notice as a line in the TUI instead of a reasoning block | a version with `stall.live: "tui"` | tested on 2.6.7 | a version with `onStall` |
 | PDF input on the v3 engine | 0.6.1 or later | tested on 2.6.7 | 4.1.0 |
 
 The plugin pins `kiro-acp-ai-provider` `4.1.0` exactly, so a normal install includes it.
