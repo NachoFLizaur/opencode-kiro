@@ -42,6 +42,40 @@ const IDS = [
   "qwen3-coder-next",
 ]
 
+const NO_PDF_IDS = [
+  "amazon-ergo",
+  "auto",
+  "deepseek-3.2",
+  "glm-5",
+  "kimi-k3",
+  "minimax-m2.1",
+  "minimax-m2.5",
+  "qwen3-coder-next",
+]
+
+const PDF_IDS = [
+  "claude-fable-5.1",
+  "claude-fable-5.2",
+  "claude-haiku-4.5",
+  "claude-haiku-5.5",
+  "claude-opus-4.5",
+  "claude-opus-4.6",
+  "claude-opus-4.7",
+  "claude-opus-4.8",
+  "claude-opus-5",
+  "claude-opus-5.5",
+  "claude-sonnet-4.5",
+  "claude-sonnet-4.6",
+  "claude-sonnet-5",
+  "claude-sonnet-5.5",
+  "gpt-5.6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-luna",
+  "gpt-6.2-astra",
+  "grok-4.7",
+]
+
 const providerID = "kiro" as Model.Info["providerID"]
 
 describe("Kiro model files", () => {
@@ -85,7 +119,7 @@ describe("bundled Kiro models", () => {
       expect(Array.isArray(entry.inputModalities)).toBe(true)
       expect(entry.inputModalities.length).toBeGreaterThan(0)
       for (const modality of entry.inputModalities) {
-        expect(["text", "image"]).toContain(modality)
+        expect(["text", "image", "pdf"]).toContain(modality)
       }
       expect(entry.outputModalities).toEqual(["text"])
       for (const limit of [entry.context, entry.output]) {
@@ -124,7 +158,7 @@ describe("bundled Kiro models", () => {
       releaseDate: "2026-02-04",
       temperature: true,
       toolCall: true,
-      inputModalities: ["text", "image"],
+      inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],
       context: 1000000,
       output: 64000,
@@ -137,7 +171,7 @@ describe("bundled Kiro models", () => {
       releaseDate: "2026-07-09",
       temperature: true,
       toolCall: true,
-      inputModalities: ["text", "image"],
+      inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],
       context: 986000,
       output: 64000,
@@ -184,28 +218,28 @@ describe("bundled Kiro models", () => {
     expect(entries.get("claude-haiku-5.5")).toMatchObject({
       name: "Claude Haiku 5.5", family: "claude-haiku", releaseDate: "2026-10-07",
       temperature: false, context: 1000000, output: 128000,
-      inputModalities: ["text", "image"], efforts: ["low", "medium", "high", "xhigh", "max"],
+      inputModalities: ["text", "image", "pdf"], efforts: ["low", "medium", "high", "xhigh", "max"],
     })
     expect(entries.get("gpt-6.2-astra")).toMatchObject({
       name: "GPT-6.2 Astra", family: "gpt-astra", releaseDate: "2026-11-17",
       temperature: false, context: 986000, output: 128000,
-      inputModalities: ["text", "image"], efforts: ["low", "medium", "high", "xhigh", "max"],
+      inputModalities: ["text", "image", "pdf"], efforts: ["low", "medium", "high", "xhigh", "max"],
     })
     expect(entries.get("gpt-6-luna")).toMatchObject({
       name: "GPT-6 Luna", family: "gpt-luna", releaseDate: "2026-09-22",
       temperature: true, context: 986000, output: 128000,
-      inputModalities: ["text", "image"], efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+      inputModalities: ["text", "image", "pdf"], efforts: ["none", "low", "medium", "high", "xhigh", "max"],
     })
     expect(entries.get("grok-4.7")).toMatchObject({
       name: "Grok 4.7", family: "grok", releaseDate: "2026-09-21",
       temperature: true, context: 500000, output: 64000,
-      inputModalities: ["text", "image"], efforts: ["low", "medium", "high", "xhigh"],
+      inputModalities: ["text", "image", "pdf"], efforts: ["low", "medium", "high", "xhigh"],
     })
     for (const [version, releaseDate] of [["5.1", "2026-09-01"], ["5.2", "2026-11-09"]]) {
       expect(entries.get(`claude-fable-${version}`)).toEqual({
         id: `claude-fable-${version}`, name: `Claude Fable ${version}`, family: "claude-fable", releaseDate,
         temperature: false, toolCall: true, context: 1000000, output: 64000,
-        inputModalities: ["text", "image"], outputModalities: ["text"],
+        inputModalities: ["text", "image", "pdf"], outputModalities: ["text"],
         efforts: ["low", "medium", "high", "xhigh", "max"],
       })
     }
@@ -221,6 +255,23 @@ describe("bundled Kiro models", () => {
     expect(entries.get("glm-5")).toMatchObject({ context: 200000, output: 131072 })
     expect(entries.get("minimax-m2.1")).toMatchObject({ family: "minimax-m", context: 196000, output: 8192 })
     expect(entries.get("minimax-m2.5")).toMatchObject({ family: "minimax-m", context: 196000, output: 8192 })
+  })
+
+  test("exactly twenty models accept PDFs", () => {
+    const accepting = BUNDLED_KIRO_MODELS.filter((entry) => entry.inputModalities.includes("pdf"))
+    expect(accepting.map((entry) => entry.id)).toEqual(PDF_IDS)
+    for (const entry of accepting) expect(entry.inputModalities).toEqual(["text", "image", "pdf"])
+    const others = BUNDLED_KIRO_MODELS.filter((entry) => !entry.inputModalities.includes("pdf"))
+    expect(others.map((entry) => entry.id)).toEqual(NO_PDF_IDS)
+  })
+
+  test("engine v2 drops only the PDF input", () => {
+    const models = bundledModelInfos(providerID)
+    expect(bundledModelInfos(providerID, "v3")).toEqual(models)
+    expect(bundledModelInfos(providerID, "v2")).toEqual(models.map((model) => ({
+      ...model,
+      capabilities: { ...model.capabilities, input: model.capabilities.input.filter((item) => item !== "pdf") },
+    })))
   })
 
   test("converts every entry with host-normalized metadata and one zero cost tier", () => {
