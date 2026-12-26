@@ -14,10 +14,12 @@ export function effortSettings(effort: string): { effort: string } {
 export function bundledModelInfo(
   entry: BundledKiroModel,
   providerID: Model.Info["providerID"],
+  engine?: "v2" | "v3",
 ): Model.Info {
   const capabilities = {
     tools: entry.toolCall,
-    input: [...entry.inputModalities],
+    // Kiro's v2 engine cannot read PDFs.
+    input: entry.inputModalities.filter((item) => engine !== "v2" || item !== "pdf"),
     output: [...entry.outputModalities],
     temperature: entry.temperature,
   }
@@ -42,6 +44,6 @@ export function bundledModelInfo(
   }
 }
 
-export function bundledModelInfos(providerID: Model.Info["providerID"]): Model.Info[] {
-  return BUNDLED_KIRO_MODELS.map((entry) => bundledModelInfo(entry, providerID))
+export function bundledModelInfos(providerID: Model.Info["providerID"], engine?: "v2" | "v3"): Model.Info[] {
+  return BUNDLED_KIRO_MODELS.map((entry) => bundledModelInfo(entry, providerID, engine))
 }

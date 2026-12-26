@@ -724,6 +724,42 @@ describe("discovery: provider transform + runtime model lifecycle", () => {
     await cleanup()
   })
 
+  test.each([undefined, "v3", "v2"])("engine %s decides on PDF input in the first list and after every refresh", async (engine) => {
+    const h = makeMockContext({ options: engine === undefined ? {} : { engine } })
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    const ids = ["claude-haiku-5.5", "gpt-6-luna", "kimi-k3", "future-model"]
+    mockListModels.mockResolvedValue(ids.map((id) => runtime(id)))
+    const inputs = () => {
+      const provider = makeProviderEditor()
+      h.providerTransform(provider.editor)
+      return new Map([...provider.providers.get("kiro")!.models].map(([id, model]) => [id, model.capabilities.input]))
+    }
+    const withPdf = (list: ReturnType<typeof inputs>) => [...list.values()].filter((input) => input.includes("pdf"))
+
+    const cleanup = await runSetup(h)
+    const first = inputs()
+    expect(first.size).toBe(28)
+    expect(withPdf(first)).toHaveLength(engine === "v2" ? 0 : 20)
+
+    const reading = engine === "v2" ? ["text", "image"] : ["text", "image", "pdf"]
+    const unknown = Model.Info.default(Provider.ID.make("kiro"), Model.ID.make("future-model")).capabilities.input
+    for (const refresh of [1, 2]) {
+      if (refresh === 2) h.events.push(kiroEvent())
+      await flush()
+      expect(h.reload).toHaveBeenCalledTimes(refresh)
+      expect(Object.fromEntries(inputs())).toEqual({
+        "claude-haiku-5.5": reading, "gpt-6-luna": reading, "kimi-k3": ["text", "image"], "future-model": unknown,
+      })
+    }
+
+    h.active.mockResolvedValue(undefined)
+    h.events.push(kiroEvent())
+    await flush()
+    expect(h.reload).toHaveBeenCalledTimes(3)
+    expect(inputs()).toEqual(first)
+    await cleanup()
+  })
+
   test("publishes full settings and bundled models with discover:false", async () => {
     const h = makeMockContext({ options: { discover: false } })
     h.active.mockResolvedValue({ integrationID: "kiro" })

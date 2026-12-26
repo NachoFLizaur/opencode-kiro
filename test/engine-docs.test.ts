@@ -42,7 +42,7 @@ test("the SDK dependency remains exactly pinned and synchronized with the lockfi
   const pkg = JSON.parse(read("package.json"))
   const lock = JSON.parse(read("package-lock.json"))
   const pin = pkg.dependencies["kiro-acp-ai-provider"]
-  expect(pin).toBe("4.0.1")
+  expect(pin).toBe("4.1.0")
   expect(pin).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
   expect(lock.packages[""].dependencies["kiro-acp-ai-provider"]).toBe(pin)
   expect(lock.packages["node_modules/kiro-acp-ai-provider"].version).toBe(pin)

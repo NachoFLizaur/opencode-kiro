@@ -170,7 +170,7 @@ export function applyProviderSnapshot(editor: ProviderEditor, state: DiscoverySt
   editor.add({ info: { id: KIRO_PROVIDER_ID as Provider.ID, name: KIRO_INTEGRATION_NAME,
     integrationID: KIRO_INTEGRATION_ID as Integration.ID, package: KIRO_PROVIDER_PACKAGE, activation: "auto",
     settings: { ...editor.get(KIRO_PROVIDER_ID)?.provider.settings } },
-    models: bundledModelInfos(KIRO_PROVIDER_ID as Provider.ID) })
+    models: bundledModelInfos(KIRO_PROVIDER_ID as Provider.ID, state.options.engine) })
   applyProviderSettings(editor, state)
   const snapshot = state.snapshot
   if (snapshot === undefined) return

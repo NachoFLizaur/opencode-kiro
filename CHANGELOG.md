@@ -11,6 +11,39 @@ host per release; later releases are not guaranteed to work. It is published to 
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
+## [0.6.1] - 2026-12-26
+
+Adds PDF input and moves `kiro-acp-ai-provider` to `4.1.0`. Same tested host as 0.6.0,
+OpenCode 2.6.7, with kiro-cli 3.13.0. This release is published to npm `latest` from `main`.
+OpenCode v1 users should stay on `opencode-kiro@0.4.0`.
+
+### Compatibility
+
+| Item | Value |
+|---|---|
+| Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
+| Package version | `0.6.1` |
+
+| Package | Pinned version | Where |
+|---|---|---|
+| `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
+| `@opentui/solid` | `0.5.12` | dependencies (exact; bundler-external, never bundled) |
+| `solid-js` | `1.9.12` | dependencies (exact; bundler-external, never bundled) |
+| `kiro-acp-ai-provider` | `4.1.0` | dependencies (exact; moved from `4.0.1`) |
+
+Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
+releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.1`.
+
+### Added
+
+- **PDF input.** Attach a PDF, or let a tool open one. It works with the bundled Claude and
+  GPT models and Grok 4.7, on Kiro's v3 engine. Limits are in the README.
+
+### Changed
+
+- The stall notice appears when Kiro reports a problem, otherwise after 300 seconds instead
+  of 10. If your config has `"afterMs": 10000`, remove it (#9).
+
 ## [0.6.0] - 2026-12-23
 
 Moves `kiro-acp-ai-provider` to `4.0.1`, which runs Kiro's v3 engine by default, and is
@@ -845,6 +878,7 @@ v1 plugin contract throughout: singular `plugin` arrays in `opencode.json` and
 `tui.json`, the `opencode plugin opencode-kiro` installer, and `part.metadata.kiro`
 credits. Full documentation: the README at the `v0.4.0` tag.
 
+[0.6.1]: https://www.npmjs.com/package/opencode-kiro/v/0.6.1
 [0.6.0]: https://www.npmjs.com/package/opencode-kiro/v/0.6.0
 [0.5.2]: https://www.npmjs.com/package/opencode-kiro/v/0.5.2
 [0.5.1]: https://www.npmjs.com/package/opencode-kiro/v/0.5.1
