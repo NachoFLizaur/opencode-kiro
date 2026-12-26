@@ -59,13 +59,14 @@ the plugin.
 
 | Feature | Plugin | OpenCode | `kiro-acp-ai-provider` |
 |---|---|---|---|
-| `engine` option, v3 by default with fallback to v2, engine notice | 0.6.0 or later | 2.0 or later | 4.0.0 |
+| `engine` option, v3 by default with fallback to v2, engine notice | 0.6.0 or later | 2.0.4 or later | 4.0.0 |
 | Interrupting an OpenCode session stops its Kiro turn | 0.6.0 or later | 2.0.21 or later | 4.0.0 |
 | A tool call that Kiro cancels stops the OpenCode run | 0.6.0 or later | a version with plugin tool hooks and session interrupt | 4.0.0 |
-| Bundled models, first messages wait for startup | 0.6.0 or later | 2.0 or later | any |
+| Bundled models, first messages wait for startup | 0.6.0 or later | 2.0.4 or later | any |
 | PDF input on the v3 engine | 0.6.1 or later | tested on 2.6.7 | 4.1.0 |
 
 The plugin pins `kiro-acp-ai-provider` `4.1.0` exactly, so a normal install includes it.
+OpenCode 2.0.0 to 2.0.3 lack the provider API that the plugin uses.
 
 Interrupting a turn while a tool runs was tested on OpenCode 2.6.7 with kiro-cli 3.13.0,
 on both engines, with SDK 4.0.0.

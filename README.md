@@ -1,6 +1,6 @@
 # opencode-kiro
 
-> **0.6.x is the stable OpenCode 2 line**, tested on **2.6.7**.
+> **0.6.x is the stable OpenCode 2 line**, tested on **2.6.7**. The oldest version that works is 2.0.4.
 > **OpenCode v1 users should pin `opencode-kiro@0.4.0`.**
 > See [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md) for exact pins and the tested OpenCode SHA.
 
