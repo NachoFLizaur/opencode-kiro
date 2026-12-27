@@ -568,6 +568,13 @@ and unit come from the provider data the host persists on each message part
 The only configuration needed is the single `plugins` entry from
 [Install](#install-and-configure) - the host discovers the TUI half from `./tui`.
 
+The total covers the whole session, also after you reopen it. OpenCode loads only the newest
+messages at first, so the plugin reads the older ones from the OpenCode server in the background,
+keeps only their credits and shows the total once it is complete. If the host does not allow this
+or a request fails, the total covers the messages known so far, at least the loaded ones. After a
+failed request the plugin tries again with the next message, after a reconnect, when you scroll up
+and when you open the session again.
+
 Durable credits are read straight from host message state (the host persists provider
 data on text end). While a turn is still streaming,
 credits for just-ended text are picked up live through a transient overlay that works
@@ -577,8 +584,6 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 
 ## Known limitations
 
-- After you reopen a session, the TUI adds up only the credits of the messages that OpenCode
-  has loaded, at first the newest 20. In a longer session the total is then too low.
 - If Kiro compacts its own session during a long run of tool calls, OpenCode's
   instructions can be missing for the rest of that turn. They are sent again with the
   next message.
