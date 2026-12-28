@@ -34,7 +34,7 @@ test.each([
   const server = await setupServer({ discover: false })
   await server.sdk({})
   await reconnect(server, failure)
-  expect(server.streams).toHaveLength(2)
+  expect(server.streams).toHaveLength(3)
 
   server.push(stopped)
   await flush()

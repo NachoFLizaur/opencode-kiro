@@ -377,14 +377,14 @@ test("a logout without a credential event refuses the waiting message with the l
   expect(calls).toEqual([])
 })
 
-test("a message that never waited is sent without an account check", async () => {
+test("a message that never waited gets only the check right before it is sent", async () => {
   const server = await setupServer({}, "/project", undefined, account("old"))
   probes[0].resolve(inventory)
   await flush()
   const reads = server.raw.integration.connection.active.mock.calls.length
   server.raw.integration.connection.active.mockResolvedValue(account("new"))
   expect(await send(server, "direct")).toEqual({ ok: "sent" })
-  expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads)
+  expect(server.raw.integration.connection.active).toHaveBeenCalledTimes(reads + 1)
 })
 
 test("a connection without an identity is not compared", async () => {
@@ -412,9 +412,11 @@ test("messages keep their order while the account is checked", async () => {
   await flush()
   expect(calls).toEqual([])
   reads[1].resolve(account("current"))
+  await flush()
+  expect(reads, "one more for each message right before it is sent").toHaveLength(5)
+  for (const read of reads.slice(2)) read.resolve(account("current"))
   await Promise.all([first.promise, second.promise, third.promise])
   expect(calls).toEqual(["first", "second", "third"])
-  expect(reads).toHaveLength(2)
 })
 
 test("a failed account check refuses the waiting messages", async () => {

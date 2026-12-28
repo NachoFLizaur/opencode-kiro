@@ -517,7 +517,7 @@ describe("auth: Integration kiro + Kiro CLI Login OAuth", () => {
     expect("tui" in serverPlugin).toBe(false)
   })
 
-  test("registers integration kiro with a forms-shaped oauth method (no prompts anywhere)", async () => {
+  test("registers integration kiro with a forms-shaped oauth method, an API key and KIRO_API_KEY (no prompts anywhere)", async () => {
     const h = makeMockContext()
     const cleanup = await runSetup(h)
 
@@ -525,7 +525,11 @@ describe("auth: Integration kiro + Kiro CLI Login OAuth", () => {
     h.integrationTransform(integration.draft)
 
     expect(integration.integrations.get("kiro")).toEqual({ id: "kiro", name: "Kiro" })
-    expect(integration.methods).toHaveLength(1)
+    expect(integration.methods).toHaveLength(3)
+    expect(integration.methods.slice(1)).toEqual([
+      { integrationID: "kiro", method: { type: "key", label: "API key" } },
+      { integrationID: "kiro", method: { type: "env", names: ["KIRO_API_KEY"] } },
+    ])
     const registration = integration.methods[0]
     expect(registration.integrationID).toBe("kiro")
     // exact IntegrationOAuthMethod shape: {id, type:"oauth", label}; the flow
@@ -1919,7 +1923,7 @@ describe("aisdk sdk hook + lifecycle", () => {
     expect(unowned.cancelTurn).not.toHaveBeenCalled()
     expect(older.languageModel).not.toHaveBeenCalled()
     expect(older.shutdown).not.toHaveBeenCalled()
-    expect(h.events.streams).toHaveLength(2)
+    expect(h.events.streams).toHaveLength(3)
 
     await expect(Promise.resolve(cleanup())).resolves.toBeUndefined()
     expect(older.shutdown).toHaveBeenCalledOnce()
@@ -3412,6 +3416,13 @@ describe("logout detection: integration flag", () => {
 describe("logout detection: session hook through setup()", () => {
   const LOGGED_OUT: AuthStatus = { installed: true, authenticated: false }
 
+  /** a context with a connected login; without a connection no step asks kiro-cli */
+  function makeConnectedContext() {
+    const h = makeMockContext()
+    h.active.mockResolvedValue({ integrationID: "kiro" })
+    return h
+  }
+
   /** the kiro record the integration transform produced on a fresh draft */
   function kiroRecord(h: Harness): { metadata?: Record<string, unknown> } | undefined {
     const integration = makeIntegrationDraft()
@@ -3436,7 +3447,7 @@ describe("logout detection: session hook through setup()", () => {
   })
 
   test("context hook accepts the seven-field SessionContext without changing request or retry decisions", async () => {
-    const h = makeMockContext()
+    const h = makeConnectedContext()
     const cleanup = await runSetup(h)
     const sessionHook = h.context.session.hook
     type SessionContext = Parameters<Parameters<typeof sessionHook<"context">>[1]>[0]
@@ -3488,7 +3499,7 @@ describe("logout detection: session hook through setup()", () => {
           release = resolve
         }),
     )
-    const h = makeMockContext()
+    const h = makeConnectedContext()
     const cleanup = await runSetup(h)
     const hook = h.sessionHooks.get("context")!
 
@@ -3515,7 +3526,7 @@ describe("logout detection: session hook through setup()", () => {
   test("the follow-up confirms through the SDK probe and the transform publishes confirmed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     mockVerifyAuthAsync.mockResolvedValue(LOGGED_OUT)
-    const h = makeMockContext()
+    const h = makeConnectedContext()
     const cleanup = await runSetup(h)
     const hook = h.sessionHooks.get("context")!
 
@@ -3537,7 +3548,7 @@ describe("logout detection: session hook through setup()", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       mockVerifyAuthAsync.mockRejectedValueOnce(new Error("spawn failed"))
-      const h = makeMockContext()
+      const h = makeConnectedContext()
       const cleanup = await runSetup(h)
       const hook = h.sessionHooks.get("context")!
 
@@ -3557,7 +3568,7 @@ describe("logout detection: session hook through setup()", () => {
   test("an already-authenticated authorize() clears the flag with one reload and cancels the follow-up", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     mockVerifyAuthAsync.mockResolvedValueOnce(LOGGED_OUT)
-    const h = makeMockContext()
+    const h = makeConnectedContext()
     const { cleanup, authorize } = await setupWithAuthorize(h)
     const hook = h.sessionHooks.get("context")!
 
@@ -3584,7 +3595,7 @@ describe("logout detection: session hook through setup()", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     let authenticated = false
     mockVerifyAuthAsync.mockImplementation(async () => ({ installed: true, authenticated }))
-    const h = makeMockContext()
+    const h = makeConnectedContext()
     const { cleanup, authorize } = await setupWithAuthorize(h)
     const hook = h.sessionHooks.get("context")!
 

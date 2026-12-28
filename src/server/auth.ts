@@ -1,4 +1,4 @@
-// Integration `kiro` + Credential OAuth auth flow.
+// Integration `kiro`: Kiro CLI login (Credential OAuth), pasted API key and KIRO_API_KEY.
 //
 // Auth authority is `verifyAuthAsync()` from kiro-acp-ai-provider (delegates
 // to kiro-cli). Only the async probe is used: the sync `verifyAuth()` runs two
@@ -15,6 +15,7 @@
 import type { Credential, Integration, Plugin } from "@opencode/plugin"
 import type { AuthStatus } from "kiro-acp-ai-provider"
 import type { ChildProcess } from "node:child_process"
+import { KIRO_API_KEY, LOGIN_ACCESS, loginEnv } from "./account.js"
 import { type LogoutState, writeLogoutFlag } from "./logout.js"
 
 export const KIRO_INTEGRATION_ID = "kiro"
@@ -88,7 +89,7 @@ function kiroCredential(): Credential.OAuth {
     type: "oauth",
     methodID: KIRO_OAUTH_METHOD_ID as Integration.MethodID,
     refresh: "",
-    access: "kiro-cli",
+    access: LOGIN_ACCESS,
     expires: 0,
   }
 }
@@ -184,7 +185,11 @@ function pollForLogin(
 // Every authenticated observation (state 2 and state 4) is reported through
 // `onAuthenticated` so a logout flag raised earlier is cleared by the login
 // itself, without waiting for the next LLM step.
-async function authorize(resources: AuthResources, onAuthenticated: () => void): Promise<OAuthAuthorization> {
+async function authorize(
+  context: Plugin.Context,
+  resources: AuthResources,
+  onAuthenticated: () => void,
+): Promise<OAuthAuthorization> {
   // async probe only — the sync verifyAuth is never imported by the plugin
   const { verifyAuthAsync } = await import("kiro-acp-ai-provider")
   // imported up-front (not at spawn time) on purpose: the supersede check →
@@ -193,7 +198,10 @@ async function authorize(resources: AuthResources, onAuthenticated: () => void):
   // see `cancelPoll === undefined`, then both spawn — two `kiro-cli login`
   // children alive, the first one orphaned.
   const { execFile } = await import("node:child_process")
-  const status = await verifyAuthAsync()
+  // A key in the environment would pass for a login, so it is emptied for the check and the login itself.
+  const env = await loginEnv(context)
+  const verifyAuth = () => (env ? verifyAuthAsync({ env }) : verifyAuthAsync())
+  const status = await verifyAuth()
 
   if (!status.installed) throw new Error(NOT_INSTALLED_MESSAGE)
 
@@ -222,9 +230,10 @@ async function authorize(resources: AuthResources, onAuthenticated: () => void):
   resources.child = execFile("kiro-cli", ["login"], {
     shell: process.platform === "win32",
     windowsHide: true, // no empty console window when the host has none
+    ...(env && { env: { ...process.env, ...env } }),
   })
 
-  const callback = pollForLogin(verifyAuthAsync, resources, onAuthenticated)
+  const callback = pollForLogin(verifyAuth, resources, onAuthenticated)
   // Guard the derived promise: an abandoned login (timeout/cancel) must not
   // surface as an unhandled rejection before the host attaches its handler.
   // The original callback is returned so the host still observes the rejection.
@@ -232,7 +241,7 @@ async function authorize(resources: AuthResources, onAuthenticated: () => void):
   return { url: KIRO_DOCS_URL, instructions: LOGIN_INSTRUCTIONS, mode: "auto", callback }
 }
 
-// upsert Integration `kiro` with the "Kiro CLI Login" OAuth method via
+// upsert Integration `kiro` with its three methods via
 // context.integration.transform. The transform also publishes the logout
 // detector's stage as `metadata.kiroLoggedOut` on the kiro ref (and strips it
 // while not flagged), so a `context.integration.reload()` after a stage change
@@ -259,9 +268,11 @@ export async function registerAuth(
         type: "oauth",
         label: KIRO_OAUTH_METHOD_LABEL,
       },
-      authorize: async (_answer) => authorize(resources, onAuthenticated),
+      authorize: async (_answer) => authorize(context, resources, onAuthenticated),
       // no refresh callback: kiro-cli owns credential storage and refresh
     })
+    draft.method.update({ integrationID: KIRO_INTEGRATION_ID, method: { type: "key", label: "API key" } })
+    draft.method.update({ integrationID: KIRO_INTEGRATION_ID, method: { type: "env", names: [KIRO_API_KEY] } })
   })
   resources.disposeRegistration = registration.dispose
 

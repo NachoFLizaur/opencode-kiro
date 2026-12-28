@@ -1,5 +1,5 @@
-// AISDK `sdk` + `language` hooks: one plugin-owned Kiro provider per distinct
-// configuration, shared across effort variants.
+// AISDK `sdk` + `language` hooks: one plugin-owned Kiro provider per account
+// and distinct configuration, shared across effort variants.
 //
 // The host may already have populated `event.sdk` with an unowned provider, so
 // the `sdk` hook always overwrites it with its own `createKiroAcp(settings)`
@@ -8,8 +8,10 @@
 // same sanitized object reaches the factory. `effort`/`efforts` stay out of
 // the settings so one provider serves every effort; effort travels per request
 // through the `language` hook's `languageModel(id, { effort })` override. Every
-// owned instance is `shutdown()` exactly once from the aggregated cleanup.
+// owned instance is `shutdown()` exactly once, when another account is connected
+// (provider-handover.ts) or from the aggregated cleanup.
 // The SDK import stays lazy so dist/server.js loads under plain Node.
+import { createHash } from "node:crypto"
 import type { Model, Plugin } from "@opencode/plugin"
 import type {
   ACPClientOptions, KiroACPModelOverrides, KiroACPProvider, KiroACPProviderSettings,
@@ -19,12 +21,15 @@ import type {
 // version string (a default import would inline the whole package.json,
 // including dependency names the packaging tests reject).
 import { version as PKG_VERSION } from "../../package.json"
+import { accountEnv, KIRO_API_KEY, type KiroAccount, requestedAccount, verifyAccount } from "./account.js"
+import { guardAccount } from "./api-key.js"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions, UNKNOWN_CONTEXT } from "./discovery.js"
 import { settleWithin, STOP_WAIT_MS } from "./deadline.js"
 import { observeEngineModel, type EngineReporter, type EngineStatus } from "./engine.js"
 import { BUNDLED_KIRO_MODELS } from "./kiro-models.js"
 import type { StallEvent } from "./stall.js"
-import { cancelled, modelUnavailable } from "./startup.js"
+import { createHandover } from "./provider-handover.js"
+import { cancelled, modelUnavailable, type RequestGate } from "./startup.js"
 
 // bare package name — core normalizes `Provider.Info.package`
 // ("aisdk:kiro-acp-ai-provider") to the package name for the SDK event
@@ -71,6 +76,11 @@ export interface AisdkResources {
   disposeHooks: Array<() => Promise<void>>
   toolCancelled?: (callId: string) => void
   stalled?: (event: StallEvent) => boolean | Promise<boolean>
+  /** Replaces the providers of every other account than the one now connected. */
+  connected?: (account: KiroAccount) => void
+  forgetModels?: () => void
+  /** Called when a request shows another account before discovery has noticed it. */
+  accountChanged?: () => void
 }
 
 export function createAisdkResources(): AisdkResources {
@@ -114,8 +124,9 @@ const SETTINGS_ALLOWLIST = [
 
 // pick the allowlisted keys present on the event options (skip undefined).
 // The returned object is used for both the cache key and the `createKiroAcp`
-// argument, so key and factory input can never diverge. User and project
-// configuration can add to these values, so the hook takes `engine` and
+// argument, so key and factory input can never diverge; a connected API key
+// is added to `env` afterwards and enters the cache key only as a hash. User
+// and project configuration can add to these values, so the hook takes `engine` and
 // `agent` from the plugin options instead.
 function sanitizeSettings(options: Record<string, unknown>): Record<string, unknown> {
   const settings: Record<string, unknown> = {}
@@ -183,9 +194,11 @@ export async function registerAisdkHook(
   options: KiroPluginOptions,
   engine?: Pick<EngineReporter, "observe" | "succeeded">,
   modelListed: (id: string) => boolean | undefined = () => undefined,
-  startup?: { wrap<T>(model: T, id: string, ownEnv?: boolean): T },
+  startup?: { wrap<T>(model: T, id: string, ownEnv?: boolean, gate?: RequestGate): T },
 ): Promise<() => Promise<void>> {
   let warned = false
+  const handover = createHandover(resources.ownedSdks, resources.cache, () => resources.forgetModels?.())
+  resources.connected = handover.connected
   // providerID scoping per installed d.ts ModelHookOptions
   // (dist/promise/registration.d.ts): the hooks only fire for the kiro
   // provider. The isKiroPackage guard stays as defense in depth.
@@ -205,9 +218,19 @@ export async function registerAisdkHook(
         warned = true
         console.error("[opencode-kiro] ignoring engine/agent from provider or model settings; set them in the plugin options")
       }
-      const settings = { ...sanitized, agent: options.agent, clientInfo: CLIENT_INFO,
+      const account = await requestedAccount(context, event.options.apiKey)
+      if (handover.differs(account)) {
+        // A request without a key is no proof that the key in use was disconnected.
+        if (account.type === "login") await verifyAccount(context, account, () => true)
+        // First, so that the reload below no longer offers the former account's models.
+        resources.accountChanged?.()
+        handover.connected(account)
+      }
+      const env = accountEnv(account, sanitized.env)
+      const settings = { ...sanitized, agent: options.agent, clientInfo: CLIENT_INFO, ...(env && { env }),
         ...(options.engine === undefined ? {} : { engine: options.engine }) }
-      const key = stableSettingsKey(settings)
+      const key = stableSettingsKey(account.type === "login" ? settings : { ...settings,
+        env: { ...env, [KIRO_API_KEY]: createHash("sha256").update(account.key).digest("hex") } })
       let sdk = key === undefined ? undefined : resources.cache.get(key)
       if (sdk === undefined) {
         const { createKiroAcp } = await import("kiro-acp-ai-provider")
@@ -217,18 +240,19 @@ export async function registerAisdkHook(
         if (sdk === undefined) {
           sdk = createKiroAcp(settings as KiroACPProviderSettings)
           resources.ownedSdks.add(sdk)
+          const owner = handover.add(sdk, { account, env, checked: new Set() })
           const observable = sdk as KiroACPProvider & {
             onToolCallCancelled?: (listener: (callId: string) => void) => () => void
             onStall?: (listener: (event: StallEvent) => boolean | Promise<boolean>) => () => void
           }
           if (typeof observable.onToolCallCancelled === "function") {
-            const unsubscribe = observable.onToolCallCancelled((callId) => resources.toolCancelled?.(callId))
-            resources.disposeHooks.push(async () => { unsubscribe() })
+            owner.unsubscribe.push(observable.onToolCallCancelled((callId) => { if (!owner.stopping) resources.toolCancelled?.(callId) }))
           }
           const live = (sanitized.stall as { live?: unknown } | null | undefined)?.live
           if (typeof observable.onStall === "function" && live !== "reasoning" && live !== "off") {
-            const unsubscribe = observable.onStall((event) => resources.stalled?.(event) ?? false)
-            resources.disposeHooks.push(async () => { unsubscribe() })
+            // A notice that is already shown has to end, also for a replaced provider.
+            owner.unsubscribe.push(observable.onStall((event) =>
+              owner.gone && event.state !== "end" ? false : resources.stalled?.(event) ?? false))
           }
           if (key !== undefined) resources.cache.set(key, sdk)
         }
@@ -274,13 +298,17 @@ export async function registerAisdkHook(
             ...(contextWindow === undefined ? {} : { contextWindow }),
           }
         const provider = event.sdk as KiroACPProvider
+        const owner = handover.of(provider)
         const observe = (status: EngineStatus | undefined) => engine?.observe(provider, status)
         event.language = observeEngineModel(provider.languageModel(id, overrides), provider, observe, () => {
           // Recheck known membership at dispatch; unknown inventories defer to the SDK.
           if (modelListed(id) === false) throw modelUnavailable(id)
         }, () => engine?.succeeded(provider,
-          { cwd: event.options.cwd, env: event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
-        if (startup) event.language = startup.wrap(event.language, id, event.options.env !== undefined)
+          { cwd: event.options.cwd, env: owner?.env ?? event.options.env } as Pick<ACPClientOptions, "cwd" | "env">))
+        // Inside the queue, so the check is as fresh as the request.
+        if (owner) event.language = guardAccount(event.language, context, owner,
+          () => owner.gone !== undefined || handover.differs(owner.account))
+        if (startup) event.language = startup.wrap(event.language, id, event.options.env !== undefined, owner && handover.gate(owner))
       },
       { providerID: KIRO_PROVIDER_ID },
     )
@@ -303,7 +331,8 @@ export async function registerAisdkHook(
     resources.cache.clear()
     const errors = await settleWithin(STOP_WAIT_MS, "Kiro provider shutdown", [
       ...disposeHooks.map(async (dispose) => dispose()),
-      ...owned.map(async (sdk) => sdk.shutdown()),
+      ...owned.flatMap((sdk) => handover.of(sdk)!.unsubscribe.splice(0)).map(async (unsubscribe) => unsubscribe()),
+      ...owned.map(handover.shutdown),
     ])
 
     if (errors.length > 0) throw new AggregateError(errors, "kiro aisdk cleanup failures")

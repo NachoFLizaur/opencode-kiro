@@ -65,6 +65,7 @@ the plugin.
 | Bundled models, first messages wait for startup | 0.6.0 or later | 2.0.4 or later | any |
 | Stall notice as a line in the TUI instead of a reasoning block | 0.6.2 or later | tested on 2.6.7 | 4.2.0 |
 | PDF input on the v3 engine | 0.6.1 or later | tested on 2.6.7 | 4.1.0 |
+| Kiro API key, pasted or from `KIRO_API_KEY` | 0.6.3 or later | 2.0.4 or later | 4.2.1 |
 
 The plugin pins `kiro-acp-ai-provider` `4.2.0` exactly, so a normal install includes it.
 OpenCode 2.0.0 to 2.0.3 lack the provider API that the plugin uses.
@@ -90,6 +91,8 @@ A message waits up to 60 seconds for Kiro to start, plus up to 5 seconds for a l
 account check. The TUI shows `Kiro is starting…` until the wait ends. Interrupting drops a
 waiting message. OpenCode's toast API can only show a toast, not clear or change one, so a
 hovered toast can delay the next one. `opencode run` shows the wait only in the server log.
+After a switch between a login and an API key, or between two keys, the first message may wait up
+to 15 seconds for a running answer and up to 15 more for the old Kiro process to end.
 
 OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
 own compaction. Token counts for bundled models still use Kiro's real window.

@@ -1,4 +1,7 @@
-import { listModels } from "kiro-acp-ai-provider"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createKiroAcp, listModels, verifyAuthAsync, type KiroACPProvider } from "kiro-acp-ai-provider"
 import { beforeEach, expect, test, vi } from "vitest"
 import { createEngineProbe } from "../src/server/engine"
 import { flush, setupServer } from "./helpers/server-harness"
@@ -29,7 +32,7 @@ class FakeClient {
 
 vi.mock("kiro-acp-ai-provider", () => ({
   ACPClient: function (options: unknown) { return new FakeClient(options) },
-  createKiroAcp: vi.fn(), listModels: vi.fn(),
+  createKiroAcp: vi.fn(), listModels: vi.fn(), verifyAuthAsync: vi.fn(),
 }))
 
 const connection = (id: string) => ({ type: "credential", id, label: id, method: "oauth" })
@@ -140,4 +143,32 @@ test("a credential check that finishes after cleanup starts nothing", async () =
   expect(clients).toEqual([])
   expect(listModels).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test.each<[string, { engine: string; fallbackReason?: string }, string]>([
+  ["the default", { engine: "v3" }, "active engine: v3 (default)"],
+  ["a fallback", { engine: "v2", fallbackReason: "Kiro v3 is missing" }, "active engine: v2 (default); fallback: Kiro v3 is missing"],
+])("a key lists models without a probe, and %s is announced with the first message", async (_name, status, notice) => {
+  const data = mkdtempSync(join(tmpdir(), "kiro-key-"))
+  vi.stubEnv("XDG_DATA_HOME", data)
+  try {
+    vi.mocked(verifyAuthAsync).mockResolvedValue({ installed: true, authenticated: false })
+    vi.mocked(createKiroAcp).mockReturnValue({
+      shutdown: async () => {}, languageModel: () => ({ doGenerate: async () => "answered" }),
+      getClient: () => ({ getEngineStatus: () => ({ selection: "default", ready: true, ...status }) }),
+    } as unknown as KiroACPProvider)
+    vi.mocked(listModels).mockResolvedValue([{ modelId: "model-a", name: "A", runtimeEfforts: [] }])
+    const server = await setupServer({}, "/project", undefined, { type: "credential", id: "key", method: "key" },
+      { resolve: async () => ({ type: "key", key: "made-up-key-a" }) })
+    expect(clients).toEqual([])
+    expect(listModels).toHaveBeenCalledExactlyOnceWith({ cwd: "/project", env: expect.objectContaining({ KIRO_API_KEY: "made-up-key-a" }) })
+    expect(log).not.toHaveBeenCalled()
+    const options = { cwd: "/project", apiKey: "made-up-key-a" }
+    const language = await server.language(await server.sdk(options), undefined, options) as { doGenerate(options: object): Promise<unknown> }
+    expect(await language.doGenerate({ prompt: [] })).toBe("answered")
+    expect(log).toHaveBeenCalledExactlyOnceWith(`[opencode-kiro] ${notice}`)
+  } finally {
+    vi.unstubAllEnvs()
+    rmSync(data, { recursive: true, force: true, maxRetries: 3 })
+  }
 })

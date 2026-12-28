@@ -8,8 +8,9 @@ The ACP-compliant [Kiro](https://kiro.dev) plugin for [opencode](https://opencod
 
 The plugin supplies:
 
-- **Auth** via the official `kiro-cli` login flow: it registers the `kiro` integration
-  with a **Kiro CLI Login** OAuth method (`opencode auth login`)
+- **Auth** through the official `kiro-cli`: it registers the `kiro` integration with two
+  ways to connect, **Kiro CLI Login** and **API key** (`opencode auth login`), and reads
+  `KIRO_API_KEY`
 - **Models at startup**: 29 bundled Kiro models supply routes before discovery.
   After auth, Kiro's live account inventory replaces that list and supplies its
   runtime reasoning-effort variants
@@ -51,7 +52,7 @@ former CLI package scope, are **not supported by 0.6.2**; use
 
 | Requirement | Notes |
 |---|---|
-| [kiro-cli](https://kiro.dev/docs/cli/) | Must be installed in a directory that `PATH` lists by its absolute path; the project and its `node_modules/.bin` are skipped. Needs a Kiro subscription / AWS Builder ID account |
+| [kiro-cli](https://kiro.dev/docs/cli/) | Must be installed in a directory that `PATH` lists by its absolute path; the project and its `node_modules/.bin` are skipped. Needs a Kiro subscription / AWS Builder ID account, or an [API key](#api-key) of a paid plan |
 | [Node.js](https://nodejs.org) `>= 20` | Enforced via `engines.node`. |
 | OpenCode 2 stable, tested on 2.6.7 | Later releases are not guaranteed to work. See [Compatibility](#compatibility) for the reference host and development pin. This release does not support OpenCode v1. |
 
@@ -186,7 +187,8 @@ a fallback for kiro-cli installations that cannot run v3.
   it is the engine found by the model check. With `discover: false` it appears after
   the first successful message; if that message used no tools and `engine` is unset, the
   plugin starts one short check about five seconds later. A failed check is repeated
-  after a later message, until three in a row have failed. The status is cleared when the
+  after a later message, until three in a row have failed. With an API key, `engine` unset and
+  `discover` on, it comes with the first message that uses tools. The status is cleared when the
   Kiro process stops.
 
 The plugin never passes `trustAllTools`. With SDK 4, only calls to the session's own
@@ -345,7 +347,14 @@ server half and `opencode-kiro` for the TUI half.
 opencode auth login
 ```
 
-Select the **Kiro** integration, then the **Kiro CLI Login** method:
+Select the **Kiro** integration, then **Kiro CLI Login** or **API key**. In the TUI, `/connect`
+offers the same. `KIRO_API_KEY` in the environment of the OpenCode server connects without this step.
+
+**The active Kiro connection in OpenCode decides which account answers:** a stored connection wins
+over the variable, and nobody has to log out of kiro-cli, except on Windows (see
+[API key](#api-key)).
+
+### Kiro CLI Login
 
 - **Already logged in to kiro-cli**: immediate success; the existing kiro-cli session is reused.
 - **Not logged in**: the plugin launches `kiro-cli login`, which opens a browser window.
@@ -358,13 +367,80 @@ auto-load from the single `plugins` entry.
 If the flow times out, authenticate directly with kiro-cli (`kiro-cli login`) and run
 `opencode auth login` again; the fast path then completes immediately.
 
-kiro-cli owns credential storage and refresh — OpenCode never stores real AWS tokens,
-and the plugin implements no refresh callback.
+For this login, kiro-cli owns credential storage and refresh: OpenCode stores only a marker, never
+real AWS tokens, and the plugin implements no refresh callback.
+
+### API key
+
+Needs plugin 0.6.3 or later. Create a key at <https://app.kiro.dev>, then either:
+
+- **Paste it** with `opencode auth login` or `/connect`.
+- **Set `KIRO_API_KEY`** for the OpenCode server, here from a file only you can read. The `env` of
+  the Kiro provider settings does not connect.
+
+```bash
+KIRO_API_KEY="$(cat /path/to/kiro-api-key)" opencode serve
+```
+
+For OpenCode's background service (used by the TUI, and by `opencode run` while it is up), run
+`opencode2 service restart` in a shell where the variable is set. Prefer that:
+`opencode service set env` saves the key in OpenCode's settings and your shell history. A saved
+value wins over the shell's.
+
+GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v4
+- run: curl -fsSL https://cli.kiro.dev/install | bash
+- run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+- run: npm install -g @opencode/cli@2.6.7
+- run: opencode plugin add opencode-kiro@0.6.3
+- run: opencode run -m kiro/auto "Summarize this repository"
+  env:
+    KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+```
+
+**Documented by Kiro** ([headless mode](https://kiro.dev/docs/cli/headless/),
+[authentication](https://kiro.dev/docs/getting-started/authentication/)): keys are for
+non-interactive use such as CI, the browser sign-in for interactive sessions. They need a paid plan,
+and an administrator may have to allow them.
+
+**Observed with kiro-cli 3.14.0, not promised by Kiro:** it also takes the key over ACP, which this
+plugin uses, on both engines, and so for the TUI too.
+
+- **macOS and Linux:** to keep it from a stored login, kiro-cli gets its own private directory,
+  `opencode-kiro/api-key-home` under `$XDG_DATA_HOME` or `~/.local/share` (about 90 MB on macOS with
+  the v2 engine). The plugin never writes the key there. Delete it only while OpenCode is not
+  running. Settings and sessions stay in `~/.kiro`. On macOS, a kiro-cli behind a version manager's
+  shim may not start with a key.
+- **Windows** (not tested): no such separation is known. If kiro-cli is logged in, messages are
+  refused with instructions.
+- **Before each message** the plugin checks that kiro-cli would not use a stored login, usually in
+  less than half a second. A rejected key usually fails it at once with
+  `Kiro did not accept the API key`; if Kiro does not say so, `Kiro sent no model list` appears and
+  it is tried again.
+
+**Hidden from tools:** OpenCode's shell commands (also `!`) and local MCP servers do not see
+`KIRO_API_KEY`, also with a login connected. For an MCP server, set it in that server's
+`environment`: `"KIRO_API_KEY": "{env:KIRO_API_KEY}"`. For a command, use a separate terminal or let
+it read the key from a file. Limits: [SECURITY.md](./SECURITY.md#api-keys).
+
+**Upgrading from 0.6.2 or older:** the hiding is new. A **Kiro CLI Login** connection made with only
+`KIRO_API_KEY`, without a kiro-cli login, now fails with `Not logged in`; remove it once with
+`opencode auth logout`.
+
+### Switching and removing connections
+
+`/connect` and `opencode auth switch kiro` select another stored connection. Between a login and a
+key, or two keys, no restart is needed and the conversation keeps its history. The first message
+waits up to 15 seconds for an answer still running on the old account and is refused after that;
+then up to 15 seconds for the old Kiro process to end. After `opencode auth logout` of the active
+connection another stored one becomes active, otherwise `KIRO_API_KEY`.
 
 ### Using another Kiro account
 
-kiro-cli has a single login, and every message uses it. Choosing another Kiro account in
-OpenCode does not change that login. To switch, run `kiro-cli logout` and `kiro-cli login`,
+kiro-cli has a single login, and every **Kiro CLI Login** connection uses it. Choosing another one
+of them in OpenCode does not change that login. To switch, run `kiro-cli logout` and `kiro-cli login`,
 restart the process that runs the plugin, and send the message again. If the TUI uses
 OpenCode's shared background service, run `opencode2 service restart`; otherwise restart
 OpenCode itself or the external server it is connected to. Without a restart, the model
@@ -373,26 +449,33 @@ the old login.
 
 ### Logged out of Kiro CLI
 
+This applies only while a **Kiro CLI Login** connection is active; API keys are never checked for a
+logout or removed.
+
 If you run `kiro-cli logout` while OpenCode is open, the plugin checks kiro-cli's login
 state on the next Kiro turn, not when you select a model. These are fresh checks, at
 most once per 60 seconds per project location while authenticated. If you send within
 60 seconds of an authenticated check, no new check runs; the logout is noticed on the
-next Kiro turn after that window expires.
+next Kiro turn after that window expires. It counts only if kiro-cli is logged out both in the
+server's own environment and with the `env` of the Kiro provider settings of every open project.
 
 The first definitive logged-out result shows a confirm dialog titled **"Kiro CLI is
-logged out"** with the message **"Reconnect now?"**:
+logged out"** with the message **"Reconnect now?"**. If a stored API key or `KIRO_API_KEY` takes
+over, it says **"OpenCode uses your Kiro API key from now on. Log in to Kiro CLI again instead?"**:
 
-- **Confirm** removes the stored Kiro connection and opens the connect dialog.
+- **Confirm** removes the stored **Kiro CLI Login** connections and opens the connect dialog.
 - **Cancel or dismiss** does nothing immediately and defers reconnecting. A follow-up
   check runs about 6 seconds after the first logged-out result. If it also reports
-  logged out, the stale connection is removed automatically, even if you cancelled.
-  Kiro models then disappear until you reconnect through `/connect`. The dialog is
-  not shown again for the same logout.
-- **An inconclusive check** (kiro-cli unreachable or timed out) never removes the
-  connection. An inconclusive follow-up is tried once more about 6 seconds later; if
-  that is also inconclusive, the connection stays in place unless you confirm the
-  dialog or a later Kiro turn's check confirms the logout. Logging back in before
-  confirmation stops the automatic removal once an authenticated check succeeds.
+  logged out, the stale login connections are removed automatically, even if you cancelled.
+  Without an API key, Kiro models then disappear until you reconnect through `/connect`.
+  The dialog is not shown again for the same logout. A TUI you open only after that check
+  asks before it removes anything.
+- **An inconclusive check** (kiro-cli timed out or gave no answer) never removes the
+  connection. An inconclusive follow-up is tried once more about 6 seconds later, but not
+  if kiro-cli is missing or cannot be started; without a clear result, the connection stays in
+  place unless you confirm the dialog or a later Kiro turn's check confirms the logout.
+  Logging back in before confirmation stops the automatic removal once an authenticated
+  check succeeds.
 
 A message that fails because kiro-cli is logged out is not retried. While Kiro is still
 connected in OpenCode, run `kiro-cli login` in a terminal and send the message again.
@@ -405,7 +488,7 @@ The plugin bundles 29 Kiro models with context and output limits, modalities and
 variants, so they are available at once, even without a models.dev catalogue. An
 existing `kiro` entry in a local catalogue is replaced; its provider settings are kept.
 
-After login, Kiro's list for your account decides:
+Once Kiro is connected, its list for your account decides:
 
 - Bundled models that are not in the list are removed. An empty list removes all of them.
   Models named in your own OpenCode config stay listed, even if your account lacks them.
@@ -436,14 +519,15 @@ next message.
   and is not sent. If a check failed for a temporary reason in the meantime, the message
   is sent without a model list and Kiro checks the model. Before that, the plugin checks
   once more that the same Kiro connection is selected, which can add up to 5 seconds.
-- **Final failures end the wait at once.** kiro-cli is missing or logged out, or the
-  engine cannot run: all waiting messages fail with that cause. The next message starts
-  a fresh check, so a login or install in a terminal works without `/connect`. If only
+- **Final failures end the wait at once.** kiro-cli is missing or logged out, the API key is
+  refused, or the engine cannot run: all waiting messages fail with that cause. The next
+  message starts a fresh check, so a login or install in a terminal works without `/connect`. If only
   kiro-cli is missing, messages of a provider with its own `env` setting are still sent.
 - **Selecting another Kiro connection in OpenCode rejects waiting messages** with
   `The Kiro connection selected in OpenCode changed during startup; send this message again.`
   The model list is dropped at once; the bundled models fill in until the new list arrives.
-  This does not change the Kiro account; see [Using another Kiro account](#using-another-kiro-account).
+  Between two **Kiro CLI Login** connections this does not change the Kiro account; see
+  [Using another Kiro account](#using-another-kiro-account).
 - **A model missing from your account's list** fails by name.
 
 Once a list is known, later checks do not pause messages, unless the connection changes or
@@ -462,15 +546,19 @@ login or credential change, or after a restart. Final failures are not retried o
 another attempt cannot help:
 
 - kiro-cli is missing or not logged in
+- the API key is blank or cannot be read, or Kiro refuses it or its account
+- with an API key, kiro-cli would use a stored login, or its private directory cannot be used
 - the engine cannot run (`Kiro v3 unavailable`, `Kiro v2 unavailable`,
   `No supported Kiro engine`)
 - Kiro did not activate the configured agent safely, or a session reached its recovery limit
 - Kiro does not know the model ID
 - the conversation is too large to send to Kiro again
 - the message was refused while waiting: timeout, failed login check, shutdown,
-  another selected connection, or a model your account does not have
+  another selected connection, an answer still running on the account used before, or a model
+  your account does not have
 
-For every other error, OpenCode decides.
+For every other error, OpenCode decides. That includes `Kiro sent no model list` and, with an API
+key, a login check that got no answer.
 
 **Diagnostics.** Each failed check is logged with an `[opencode-kiro]` prefix. You see it in
 `opencode serve` output, or from the TUI with `OPENCODE_PRINT_LOGS=1`.
@@ -611,12 +699,14 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 ## How it works
 
 - **Auth (Integration + Credential)**: the plugin upserts the `kiro` integration with a
-  "Kiro CLI Login" OAuth method. `verifyAuthAsync` from `kiro-acp-ai-provider` is the
+  "Kiro CLI Login" OAuth method, an "API key" method and the variable `KIRO_API_KEY`. For the
+  login, `verifyAuthAsync` from `kiro-acp-ai-provider` is the
   auth authority (it delegates to kiro-cli without blocking the host's event loop);
   success is stored as a minimal `Credential.OAuth` presence record. Starting a new
-  login while one is pending cancels the earlier attempt.
+  login while one is pending cancels the earlier attempt. A key reaches kiro-cli only through
+  the environment of its process.
 - **Model discovery (provider transform)**: bundled definitions are registered
-  synchronously. After login, `listModels()` runs outside the transform and its
+  synchronously. Once Kiro is connected, `listModels()` runs outside the transform and its
   validated account inventory is published through `provider.reload` - exact ID
   matching, bundled limits preserved, runtime variants projected. Each probe runs under a
   generation token: a logout, a newer probe, or a retry bumps the generation, and a
@@ -625,7 +715,7 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 - **Provider ownership (AISDK hooks)**: the plugin's `sdk` hook constructs the provider
   from `kiro-acp-ai-provider` with the plugin-supplied settings (identifying itself to
   kiro-cli as `opencode-kiro`) and sets it as the event's SDK, so the Kiro provider is
-  always plugin-owned; one instance is cached per distinct settings and shared across
+  always plugin-owned; one instance is cached per account and distinct settings and shared across
   effort variants. The `language` hook applies each model's context window
   (a `contextWindows` entry first) and selected effort as per-model overrides, so discovery cannot split the provider
   cache by changing a context-window map.
@@ -658,15 +748,18 @@ double-counted. See [CHANGELOG.md](./CHANGELOG.md) for details.
 |---|---|
 | `kiro-cli is not installed` during auth | Install kiro-cli from <https://kiro.dev/docs/cli/> and ensure it is on `PATH` for the opencode process. |
 | Auth times out after ~120s | Complete the browser login faster, or run `kiro-cli login` yourself, then re-run `opencode auth login` (fast path). |
-| Kiro shows connected but prompts fail with Not logged in | Run `kiro-cli login` in a terminal and send the message again; the next message starts a fresh check. If Kiro was disconnected in the meantime, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login** (see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). These failures are not retried. |
+| Kiro shows connected but prompts fail with Not logged in | Run `kiro-cli login` in a terminal and send the message again; the next message starts a fresh check. If Kiro was disconnected in the meantime, use `/connect` > **Kiro** > **Add account**, then **Kiro CLI Login** (see [Logged out of Kiro CLI](#logged-out-of-kiro-cli)). To use `KIRO_API_KEY` instead, remove the login connection with `opencode auth logout`. These failures are not retried. |
+| `Kiro did not accept the API key` | It may be wrong, expired or revoked, or your plan or administrator does not allow it; Kiro does not say which. Check it at <https://app.kiro.dev>, then connect Kiro again, or correct `KIRO_API_KEY` and restart OpenCode. |
+| `Kiro sent no model list` | Kiro may be slow or unreachable, so this is tried again. If it stays, check your API key at <https://app.kiro.dev>. |
+| `KIRO_API_KEY` is set but not used | A stored connection wins (`opencode auth list`), or the server was started without the variable (see [API key](#api-key)). |
 | `No kiro-cli executable on ...` | Install kiro-cli or fix the `PATH` of the OpenCode process. Messages fail at once and are not retried. After an install into a directory already on `PATH`, just send the message again. |
 | No credits line / credits stay 0 | Credits appear after the first **completed** kiro turn; cancelled turns and turns without usage state contribute nothing. Check the plugin is active (no stray `"-kiro"` directive — note that directive residue can persist on a reused data dir). |
 | Credits surfaces never appear | The host discovers the `./tui` export from the same `plugins` entry - no separate TUI config exists. Check the entry, the built server/TUI files, and host load errors, then restart opencode. If OpenCode shows a `Plugin failed` notice, see the next row. |
 | `Plugin failed` notice, and `Cannot find package 'solid-js'` in the log | The plugin is installed from a `name@file:` tarball. OpenCode does not redirect the OpenTUI and Solid imports there, so the TUI half does not load. Use the absolute `dist/` directory of a repo clone or a registry install (`opencode-kiro@0.6.2`). |
-| `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
+| `kiro` provider not showing in `opencode models` | Connect Kiro with `opencode auth login` or `KIRO_API_KEY` first. Models your account does not have are removed after the first check. If a check fails, the last list stays; the cause is in the server's `[opencode-kiro]` log lines. |
 | Spinner with no output for a long time | Kiro may be overloaded or retrying, or it is writing a long tool call. A line above the prompt says so as soon as Kiro reports a problem, otherwise after 300 seconds without output; it names a reason such as `ModelOverloaded` when kiro-cli logged one. Other clients, and the TUI with `live: "reasoning"`, have a reasoning block instead, visible only when thinking is shown (see [Slow responses](#slow-responses)). kiro-cli's own errors are in `kiro.log` under `~/.kiro/logs/` on v3, and in `kiro-log/kiro-chat.log` in your temp directory (`$XDG_RUNTIME_DIR` on Linux when set) on v2. If the model list is missing too, look for `[opencode-kiro]` lines in the server log. |
 | Local plugin does not load | Run `npm run build` and configure the absolute `dist/` directory path, not the package root or a direct `.js` file. The host resolves `server.js` and `tui.js` inside that directory; both entry modules export their own ids. |
-| Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` first. |
+| Provider visible but runs fail | The provider can be selectable before any credential exists. Run `opencode auth login` or set `KIRO_API_KEY` first. |
 | Worked yesterday, broken today | 0.6.2 targets OpenCode 2 stable and is tested on 2.6.7; later releases are not guaranteed to work (see [Compatibility](#compatibility)). If your OpenCode build moved past the tested SHA, the v2 plugin surface may have changed underneath it. Another possible cause is an **unpinned** `plugins` entry: the host checks unpinned specs (bare, tag or range) for newer versions in the background and marks them outdated; it installs an update only when you trigger one (or after the cache is cleared), which can move the plugin off the tested build. An exact version is never re-resolved - pin the exact `opencode-kiro@0.6.2` spec for reproducible installs. |
 
 ## Legacy: v1 / OpenCode v1 users (`0.4.0`)

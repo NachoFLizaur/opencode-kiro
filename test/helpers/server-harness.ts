@@ -1,3 +1,5 @@
+import { statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { Model, Provider, type Plugin } from "@opencode/plugin"
 import { afterEach, vi } from "vitest"
 import serverPlugin from "../../src/server"
@@ -94,7 +96,16 @@ function eventStream() {
 
 const cleanups: Plugin.Cleanup[] = []
 
+const { value: realPlatform } = Object.getOwnPropertyDescriptor(process, "platform")!
+
+/** Runs the rest of a test as on another system. Windows has no user ids, so the one its files report stands in. */
+export function onPlatform(platform: string) {
+  Object.defineProperty(process, "platform", { value: platform })
+  process.getuid ??= () => statSync(tmpdir()).uid
+}
+
 afterEach(async () => {
+  Object.defineProperty(process, "platform", { value: realPlatform })
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -104,12 +115,24 @@ export async function flush() {
   for (let i = 0; i < 3; i++) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-export async function setupServer(options: Record<string, unknown> = {}, directory = "/project", rpc?: Plugin.Context["rpc"], connection: unknown = { integrationID: "kiro" }) {
+/** What a host knows beyond the active connection; every part is missing on hosts that lack it. */
+export interface HostAccount {
+  connections?: () => unknown[]
+  resolve?: (connection: unknown) => Promise<unknown>
+  configuredEnv?: Record<string, string>
+  configuredApiKey?: string
+}
+
+export async function setupServer(options: Record<string, unknown> = {}, directory = "/project", rpc?: Plugin.Context["rpc"], connection: unknown = { integrationID: "kiro" }, host: HostAccount = {}) {
   const streams: Array<ReturnType<typeof eventStream>> = []
   const sdkHooks = new Map<string, (event: unknown) => unknown>()
   const toolHooks = new Map<string, (event: { id: string; sessionID: string }) => Promise<void>>()
+  const sessionHooks = new Map<string, (event: unknown) => unknown>()
+  const shellHooks = new Map<string, (event: unknown) => unknown>()
+  let mcpTransform: ((editor: unknown) => void) | undefined
   const interrupt = vi.fn(async (_input: { sessionID: string }) => ({ interrupted: true }))
   let transform: ((editor: ProviderEditor) => void) | undefined
+  let integration: ((editor: unknown) => void) | undefined
   const dispose = async () => {}
   const credentialChanged = (integrationID = "kiro") => {
     for (const stream of streams) stream.push({ type: "credential.updated", data: { integrationID } })
@@ -120,9 +143,15 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
     options,
     ...(rpc ? { rpc } : {}),
     integration: {
-      transform: vi.fn(async () => ({ dispose })),
-      list: vi.fn(async () => ({ location: { directory } })),
-      connection: { active },
+      transform: vi.fn(async (callback: (editor: unknown) => void) => {
+        integration = callback
+        return { dispose }
+      }),
+      list: vi.fn(async () => ({
+        location: { directory },
+        ...(host.connections ? { data: [{ id: "other", connections: [] }, { id: "kiro", connections: host.connections() }] } : {}),
+      })),
+      connection: { active, ...(host.resolve ? { resolve: vi.fn(host.resolve) } : {}) },
       reload: vi.fn(async () => {}),
     },
     provider: {
@@ -131,8 +160,29 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
         return { dispose }
       }),
       reload,
+      ...(host.configuredEnv || host.configuredApiKey
+        ? { get: vi.fn(async (_input: unknown) => ({ data: { settings: { env: host.configuredEnv, apiKey: host.configuredApiKey } } })) }
+        : {}),
     },
-    session: { hook: vi.fn(async () => ({ dispose })), interrupt },
+    session: {
+      hook: vi.fn(async (name: string, callback: (event: unknown) => unknown) => {
+        sessionHooks.set(name, callback)
+        return { dispose }
+      }),
+      interrupt,
+    },
+    shell: {
+      hook: vi.fn(async (name: string, callback: (event: unknown) => unknown) => {
+        shellHooks.set(name, callback)
+        return { dispose }
+      }),
+    },
+    mcp: {
+      transform: vi.fn(async (callback: (editor: unknown) => void) => {
+        mcpTransform = callback
+        return { dispose }
+      }),
+    },
     tool: {
       hook: vi.fn(async (name: string, callback: (event: { id: string; sessionID: string }) => Promise<void>) => {
         toolHooks.set(name, callback)
@@ -167,6 +217,32 @@ export async function setupServer(options: Record<string, unknown> = {}, directo
     startTool: (id: string, sessionID: string) => toolHooks.get("execute.before")!({ id, sessionID }),
     push(event: unknown) {
       for (const stream of streams) stream.push(event)
+    },
+    /** One model step, as the host announces it. */
+    step: () => sessionHooks.get("context")!({}),
+    /** Environment a shell command gets, starting from `env`. */
+    async shellEnv(env: Record<string, string | undefined>) {
+      const event = { command: "env", cwd: directory, timeout: 1, shell: "sh", env: { ...env } }
+      await shellHooks.get("create.before")!(event)
+      return event.env
+    },
+    /** MCP server configurations as the host starts them. */
+    mcpServers<Config extends object>(servers: Record<string, Config>) {
+      const configs = new Map(Object.entries(structuredClone(servers)))
+      mcpTransform?.({ list: () => [...configs], update: (name: string, update: (config: Config) => void) => update(configs.get(name)!) })
+      return Object.fromEntries(configs)
+    },
+    /** Metadata the integration transform publishes. */
+    metadata() {
+      const kiro: { metadata?: Record<string, unknown> } = {}
+      integration!({ update: (_id: string, update: (ref: object) => void) => update(kiro), method: { update: () => {} } })
+      return kiro.metadata
+    },
+    /** Registrations of the ways to connect, in order. */
+    connectMethods() {
+      const methods: Array<{ method: { type: string }; authorize?: (answer: unknown) => Promise<{ callback: Promise<unknown> }> }> = []
+      integration!({ update: (_id: string, update: (ref: object) => void) => update({}), method: { update: (item: (typeof methods)[number]) => { methods.push(item) } } })
+      return methods
     },
     transform(editor: ProviderEditor) {
       if (transform === undefined) throw new Error("provider transform not registered")

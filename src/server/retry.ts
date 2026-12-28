@@ -4,8 +4,8 @@
 // hook with a decision the plugin may override. This module turns it into "do
 // not retry" for: not-logged-in errors, a missing kiro-cli, engine refusals,
 // agent-mode policy refusals, unknown model ids, conversations too large to
-// replay, the startup queue's own refusals, and requests that a user interrupt
-// ended. Every other error keeps the host's proposal.
+// replay, the startup queue's own refusals, final answers about a connected API
+// key, and requests that a user interrupt ended. Every other error keeps the host's proposal.
 //
 // Login matching: the SDK's `isKiroNotLoggedInError` is consulted first. It checks
 // the machine-readable marker (`data.reason`) before the message phrases, and
@@ -20,7 +20,8 @@
 // touching kiro-acp-ai-provider at module import time.
 import type { Plugin } from "@opencode/plugin"
 import {
-  ACCOUNT_CHANGED, MODEL_UNAVAILABLE, STARTUP_CANCELLED, STARTUP_CHECK_FAILED, STARTUP_TIMEOUT,
+  ACCOUNT_CHANGED, ACCOUNT_REFUSED, KEY_REJECTED, MODEL_UNAVAILABLE, PRIVATE_DIRECTORY,
+  SEPARATE_LOGIN, STARTUP_CANCELLED, STARTUP_CHECK_FAILED, STARTUP_TIMEOUT, STILL_ANSWERING, STORED_LOGIN,
 } from "./startup.js"
 
 const LOG_PREFIX = "[opencode-kiro]"
@@ -61,12 +62,18 @@ const REPLAY_TOO_LARGE = [
 
 function isStartupRefusal(message: string): boolean {
   return message.startsWith(STARTUP_TIMEOUT) || message.startsWith(STARTUP_CHECK_FAILED) ||
-    message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED ||
+    message === STARTUP_CANCELLED || message === ACCOUNT_CHANGED || message === STILL_ANSWERING ||
     (message.startsWith('Kiro model "') && message.endsWith(MODEL_UNAVAILABLE))
 }
 
+/** Final answers about a connected API key; another attempt with it ends the same way. */
+export function isKeyRefusal(message: string): boolean {
+  return [STORED_LOGIN, SEPARATE_LOGIN, PRIVATE_DIRECTORY, KEY_REJECTED, ACCOUNT_REFUSED]
+    .some((text) => message.startsWith(text))
+}
+
 function isPermanent(message: string): boolean {
-  return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) ||
+  return isPolicyRefusal(message) || isEngineRefusal(message) || isStartupRefusal(message) || isKeyRefusal(message) ||
     message.includes(MISSING_CLI) || message.includes("Unknown model id: ") ||
     REPLAY_TOO_LARGE.some((text) => message.includes(text))
 }
