@@ -78,6 +78,8 @@ export interface AisdkResources {
   stalled?: (event: StallEvent) => boolean | Promise<boolean>
   /** Replaces the providers of every other account than the one now connected. */
   connected?: (account: KiroAccount) => void
+  /** Whether a provider was replaced because another account was connected. */
+  replaced?: (sdk: KiroACPProvider) => boolean
   forgetModels?: () => void
   /** Called when a request shows another account before discovery has noticed it. */
   accountChanged?: () => void
@@ -199,6 +201,7 @@ export async function registerAisdkHook(
   let warned = false
   const handover = createHandover(resources.ownedSdks, resources.cache, () => resources.forgetModels?.())
   resources.connected = handover.connected
+  resources.replaced = (sdk) => handover.of(sdk)?.gone !== undefined
   // providerID scoping per installed d.ts ModelHookOptions
   // (dist/promise/registration.d.ts): the hooks only fire for the kiro
   // provider. The isKiroPackage guard stays as defense in depth.

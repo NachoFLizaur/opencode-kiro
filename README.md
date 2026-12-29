@@ -289,6 +289,20 @@ other tools in the same run stop too. If the tool has not started yet, only that
 refused; the plugin remembers the newest 1024 such calls. A tool that ignores its abort
 signal may keep working outside OpenCode.
 
+### Deleting a chat
+
+Deleting a chat in OpenCode also deletes its Kiro sessions from `~/.kiro/sessions`, including
+those of its subagents; archived chats keep them. On v3 this needs a kiro-cli that offers
+`session/delete`, as 3.14.0 does; with an older one the sessions stay.
+
+Some of the deleted chat's sessions go only after Kiro's next start in their project, with the
+first normal chat answer (a title or subagent answer does not count): all of them if Kiro is not
+running, those another process or a recent subagent still has open, those in the former folder
+of a moved chat, and on v2 those of the running Kiro.
+
+Sessions from before this version, those of chats deleted while OpenCode did not have their
+project loaded, and anything another chat or fork still uses stay.
+
 ### Disabling
 
 One `"-kiro"` directive in the same `plugins` array disables **everything**: it removes

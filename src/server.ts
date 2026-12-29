@@ -10,6 +10,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { registerAisdkHook } from "./server/aisdk.js"
 import { registerAuth } from "./server/auth.js"
+import { createChatDeletion } from "./server/chat-deletion.js"
 import { KIRO_PROVIDER_ID, type KiroPluginOptions, registerDiscovery } from "./server/discovery.js"
 import { registerInterruptCancellation } from "./server/interrupt.js"
 import { createEngineProbe, createEngineReporter } from "./server/engine.js"
@@ -83,9 +84,10 @@ function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
 // attempt cannot fix) -> registerToolCancellation (tool hooks matching Kiro's
 // cancellations to host calls) -> registerAisdkHook (plugin-owned createKiroAcp
 // provider, whose requests go through the startup queue) ->
-// registerInterruptCancellation (event listener that releases ended tool calls
-// and cancels Kiro turns the user stopped; last, so cleanup stops it before the
-// providers) -> return the one aggregated, idempotent cleanup.
+// registerInterruptCancellation (event listener that releases ended tool calls,
+// cancels Kiro turns the user stopped and deletes the Kiro sessions of deleted
+// chats; last, so cleanup stops it before the providers) -> return the one
+// aggregated, idempotent cleanup.
 //
 // The logout detector is built before registerAuth because the login flow
 // reports its authenticated observations to it; the detector's own hook is
@@ -138,7 +140,7 @@ const plugin: Plugin.Plugin = {
       state.disposers.push(await registerToolCancellation(context, state.aisdk, turns))
       state.disposers.push(await registerAisdkHook(context, state.aisdk, options, engine, (id) =>
         state.discovery.state?.snapshot?.some((model) => model.modelId === id), startup))
-      state.disposers.push(registerInterruptCancellation(context, state.aisdk, turns, startup.interrupt))
+      state.disposers.push(registerInterruptCancellation(context, state.aisdk, turns, startup.interrupt, createChatDeletion(state.aisdk)))
     } catch (error) {
       await Promise.resolve(cleanup()).catch(() => {})
       throw error
