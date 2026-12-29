@@ -11,6 +11,56 @@ host per release; later releases are not guaranteed to work. It is published to 
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
+## [0.6.3] - 2026-12-29
+
+Adds the login with a Kiro API key and moves `kiro-acp-ai-provider` to `4.2.1`. Same tested
+host as 0.6.2, OpenCode 2.6.7 with kiro-cli 3.14.0. This release is published to npm
+`latest` from `main`. OpenCode v1 users should stay on `opencode-kiro@0.4.0`.
+
+### Compatibility
+
+| Item | Value |
+|---|---|
+| Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
+| Package version | `0.6.3` |
+
+| Package | Pinned version | Where |
+|---|---|---|
+| `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
+| `@opentui/solid` | `0.9.19` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
+| `solid-js` | `1.9.21` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
+| `kiro-acp-ai-provider` | `4.2.1` | dependencies (exact; moved from `4.2.0`) |
+
+Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
+releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.3`.
+
+### Added
+
+- **Kiro API keys.** Paste a key under "API key" when you connect Kiro, or set
+  `KIRO_API_KEY`. The connection that is active in OpenCode decides which account answers.
+  On macOS and Linux you don't have to log out of kiro-cli.
+
+### Changed
+
+- A "Kiro CLI Login" connection no longer uses `KIRO_API_KEY`. If you connected with only
+  the variable set, remove that connection once with `opencode auth logout`.
+
+### Fixed
+
+- After you reopen a session, the credits are the total of the whole session. They only
+  counted the newest messages.
+- The credits no longer stay blank after an undo to an older message.
+- On Kiro's v2 engine, going back to the default variant returns to Kiro's default effort.
+  After a restart, an earlier level can still stay.
+- A logout in one project no longer removes a Kiro login that works in another one that is
+  open in the same OpenCode server.
+
+### Security
+
+- Shell commands and local MCP servers in OpenCode no longer get `KIRO_API_KEY`. If an MCP
+  server needs it, set it in that server's `environment`. This is not isolation: programs that
+  run as your user can still read the key.
+
 ## [0.6.2] - 2026-12-26
 
 Adds Claude Sonnet 5.6, and moves the stall notice out of the chat and
@@ -932,6 +982,7 @@ v1 plugin contract throughout: singular `plugin` arrays in `opencode.json` and
 `tui.json`, the `opencode plugin opencode-kiro` installer, and `part.metadata.kiro`
 credits. Full documentation: the README at the `v0.4.0` tag.
 
+[0.6.3]: https://www.npmjs.com/package/opencode-kiro/v/0.6.3
 [0.6.2]: https://www.npmjs.com/package/opencode-kiro/v/0.6.2
 [0.6.1]: https://www.npmjs.com/package/opencode-kiro/v/0.6.1
 [0.6.0]: https://www.npmjs.com/package/opencode-kiro/v/0.6.0
