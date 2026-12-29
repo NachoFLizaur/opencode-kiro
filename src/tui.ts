@@ -5,9 +5,10 @@
 // transient store fed by `session.text.ended` and `session.reasoning.ended` events: the host's
 // live reducer drops their `native` or `state` for text-only responses, so the transient store is a
 // live overlay and the durable value wins on reconcile. `context.data.session.message.sync` is
-// never forced. A third claim, `session.composer.top`, shows the notice of a stalled turn in
-// its session (tui/stall.ts); for sessions opened here the server half is told, so the
-// transcript block is left out.
+// never forced: messages the host has not loaded are read through the client, for their credits
+// only (tui/session-credits.ts). A third claim, `session.composer.top`, shows the notice of a
+// stalled turn in its session (tui/stall.ts); for sessions opened here the server half is told,
+// so the transcript block is left out.
 //
 // Another listener, `integration.updated`, watches the `kiroLoggedOut` flag the server plugin
 // writes on the kiro integration and offers to reconnect (tui/logout.ts): the stale credential
@@ -98,8 +99,9 @@ const plugin: Plugin.Definition = {
     const [
       { createCreditsBoxView },
       { createCreditsChipView },
-      { createSignal },
+      { createMemo, createSignal },
       { watchNotices },
+      { trackSessionCredits },
       { watchStalls },
       { createStallView },
     ] = await Promise.all([
@@ -107,6 +109,7 @@ const plugin: Plugin.Definition = {
       import("./tui/credits-chip-view.js"),
       import("solid-js"),
       import("./tui/engine.js"),
+      import("./tui/session-credits.js"),
       import("./tui/stall.js"),
       import("./tui/stall-view.js"),
     ])
@@ -140,30 +143,38 @@ const plugin: Plugin.Definition = {
     disposers.push(logout.dispose)
     disposers.push(watchNotices(context))
 
+    const history = typeof context.client?.message?.list === "function" ? trackSessionCredits(context) : undefined
+    if (history) disposers.push(history.dispose)
+
     // Render-path data assembly (views stay presentation-only): every fresh durable read
     // reconciles the transient store first, so durable state stays authoritative and
     // totals never count a transient and durable copy together.
-    const creditsFor =
-      (sessionID: string | undefined) =>
-      (): SessionCredits => {
+    const creditsFor = (session: () => string | undefined) => {
+      history?.follow(session)
+      return (): SessionCredits => {
+        const sessionID = session()
         if (!sessionID) return EMPTY_CREDITS
         transientVersion()
         const messages = context.data.session.message.list(sessionID) ?? []
         reconcile(store, sessionID, messages)
-        return mergedMessageCredits(store, sessionID, messages)
+        const loaded = mergedMessageCredits(store, sessionID, messages)
+        return history ? history.total(sessionID, loaded) : loaded
       }
+    }
 
     // Both claims return a reactive accessor that yields the view node only while the
-    // session carries Kiro credit data, so non-kiro sessions contribute nothing.
+    // session carries Kiro credit data, so non-kiro sessions contribute nothing. The renderer
+    // destroys removed nodes, so each appearance needs a new one; a changed number keeps it.
     // Deviation note: the installed SlotClaim render type's JSX.Element union does not
     // structurally include opentui DomNodes or function children, but the host's universal
     // renderer resolves both — hence the boundary cast.
     const unregisterSidebar = context.ui.slot({
       append: "sidebar.content",
       render: (props) => {
-        const credits = creditsFor(readSessionID(props))
-        const view = createCreditsBoxView(credits, readThemeTokens(context.theme))
-        return (() => (credits().present ? view : null)) as unknown as JSX.Element
+        const credits = creditsFor(() => readSessionID(props))
+        const visible = createMemo(() => credits().present)
+        const tokens = readThemeTokens(context.theme)
+        return (() => (visible() ? createCreditsBoxView(credits, tokens) : null)) as unknown as JSX.Element
       },
     })
     disposers.push(unregisterSidebar)
@@ -180,9 +191,10 @@ const plugin: Plugin.Definition = {
     const unregisterChip = context.ui.slot({
       append: "prompt.footer.status",
       render: (props) => {
-        const credits = creditsFor(readSessionID(props))
-        const view = createCreditsChipView(credits, readThemeTokens(context.theme))
-        return (() => (credits().present ? view : null)) as unknown as JSX.Element
+        const credits = creditsFor(() => readSessionID(props))
+        const visible = createMemo(() => credits().present)
+        const tokens = readThemeTokens(context.theme)
+        return (() => (visible() ? createCreditsChipView(credits, tokens) : null)) as unknown as JSX.Element
       },
     })
     disposers.push(unregisterChip)

@@ -183,7 +183,7 @@ describe("dependency pins and installed plugin API", () => {
       [pkg.devDependencies, "@opencode/plugin", "2.0.20"],
       [pkg.devDependencies, "@opentui/solid", "0.9.19"],
       [pkg.devDependencies, "solid-js", "1.9.21"],
-      [pkg.dependencies, "kiro-acp-ai-provider", "4.2.0"],
+      [pkg.dependencies, "kiro-acp-ai-provider", "4.2.1"],
     ]
 
     for (const [block, name, version] of expected) {

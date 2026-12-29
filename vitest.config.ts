@@ -7,6 +7,9 @@ const root = fileURLToPath(new URL(".", import.meta.url))
 const modelsDir = join(root, "models")
 const virtualId = "\0virtual:kiro-models"
 
+// The workers inherit this environment; a key in the developer's shell would change what login tests see.
+delete process.env.KIRO_API_KEY
+
 export default defineConfig({
   plugins: [{
     name: "kiro-models",

@@ -13,8 +13,23 @@ export const STARTUP_TIMEOUT = "Kiro did not become ready within 60 seconds; thi
 export const STARTUP_CANCELLED = "Kiro startup was cancelled"
 export const ACCOUNT_CHANGED =
   "The Kiro connection selected in OpenCode changed during startup; send this message again."
+export const STILL_ANSWERING = "Kiro is still answering another message on the account used before. " +
+  "Wait for it or interrupt it, then send this message again."
 export const STARTUP_CHECK_FAILED = "Kiro startup check failed; this message was not sent:"
 export const MODEL_UNAVAILABLE = "is not available for the connected account after discovery."
+export const STORED_LOGIN = "This message was not sent: kiro-cli would use its stored login instead of the connected API key. " +
+  'Run "kiro-cli logout" to use the key, or connect "Kiro CLI Login" in OpenCode to use the login.'
+/** The same where the plugin keeps the two apart, so a logout is not the answer. */
+export const SEPARATE_LOGIN = "This message was not sent: kiro-cli would use a stored login instead of the connected API key, " +
+  'although it was started apart from that login. Please report this, or connect "Kiro CLI Login" in OpenCode to use the login.'
+export const PRIVATE_DIRECTORY = "This message was not sent: the private directory for Kiro API keys cannot be used:"
+export const KEY_REJECTED = "Kiro did not accept the API key. It may be wrong, expired or revoked, " +
+  "or your plan or administrator does not allow it. " +
+  "Check it at https://app.kiro.dev, then connect Kiro again, or correct KIRO_API_KEY and restart OpenCode."
+/** Not a refusal: the host may send the message again. */
+export const NO_MODEL_LIST = "Kiro sent no model list. It may be slow or unreachable. " +
+  "If this stays, check your API key at https://app.kiro.dev."
+export const ACCOUNT_REFUSED = "Kiro refused the account of this API key:"
 
 const WAIT_MS = 60_000
 const CHECK_MS = 5_000
@@ -28,6 +43,13 @@ export interface StartupSource {
   recover(): Promise<void>
   /** Rejects when this account is no longer the active one. */
   verifyAccount(key: string | undefined): Promise<void>
+}
+/** A provider's own say in a request, asked right before it is sent. */
+export interface RequestGate {
+  /** Throws or rejects its refusal; a promise only when the request has to wait. */
+  enter(request: object, signal: AbortSignal): Promise<void> | void
+  /** The request's answer has ended; repeated calls and unknown requests are ignored. */
+  leave(request: object): void
 }
 type Account = { key: string | undefined }
 type Waiter = { account: Account | undefined; resume(verified?: boolean): void; reject(error: unknown): void }
@@ -208,6 +230,8 @@ export function createStartupQueue(
 
   return {
     update,
+    /** Starts discovery again; requests from now on wait for the account it finds. */
+    recover,
     /** Stop a session's requests from before `created` that have no reply yet, waiting here or on a starting Kiro. */
     interrupt(sessionID: string, created?: number) {
       for (const [request, origin] of [...active]) {
@@ -222,9 +246,17 @@ export function createStartupQueue(
       for (const request of [...active.keys()]) turns.cancel(() => request.abort(cancelled()))
       quiet()
     },
-    wrap<T>(model: T, id: string, ownEnv = false): T {
+    wrap<T>(model: T, id: string, ownEnv = false, gate?: RequestGate): T {
       if (typeof model !== "object" || model === null) return model
       if (!["doStream", "doGenerate"].some((key) => typeof Reflect.get(model, key) === "function")) return model
+      const send = <R>(request: AbortController, signal: AbortSignal, action: () => R) => {
+        const waiting = gate?.enter(request, signal)
+        return waiting ? waiting.then(action) : action()
+      }
+      const end = (request: AbortController) => {
+        active.delete(request)
+        gate?.leave(request)
+      }
       return new Proxy(model, {
         get(target, key, receiver) {
           const method = Reflect.get(target, key, receiver)
@@ -235,15 +267,15 @@ export function createStartupQueue(
             begin(abort, options.headers)
             return run(id, ownEnv, abortSignal, () => {
               turns.requestSent(options)
-              return Reflect.apply(method, target, [{ ...options, abortSignal }])
-            }).finally(() => active.delete(abort))
+              return send(abort, abortSignal, () => Reflect.apply(method, target, [{ ...options, abortSignal }]))
+            }).finally(() => end(abort))
           }
           if (key !== "doStream") return method
           return async (options: Parameters<Language["doStream"]>[0]) => {
             const abort = new AbortController()
             const forward = () => turns.cancel(() => abort.abort(options.abortSignal?.reason ?? cancelled()))
             const cleanup = () => {
-              active.delete(abort)
+              end(abort)
               options.abortSignal?.removeEventListener("abort", forward)
             }
             let reader: ReadableStreamDefaultReader | undefined
@@ -256,7 +288,7 @@ export function createStartupQueue(
                   if (!acquiring) {
                     begin(abort, options.headers)
                     abort.signal.addEventListener("abort", () => {
-                      active.delete(abort)
+                      end(abort)
                       if (closed) return
                       // The model may never settle its own read after an abort.
                       controller.error(abort.signal.reason)
@@ -268,7 +300,7 @@ export function createStartupQueue(
                       Awaited<ReturnType<Language["doStream"]>>
                     >(id, ownEnv, abort.signal, () => {
                       turns.requestSent(options)
-                      return Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }])
+                      return send(abort, abort.signal, () => Reflect.apply(method, target, [{ ...options, abortSignal: abort.signal }]))
                     })
                       .then(async (result) => {
                         if (abort.signal.aborted) { await turns.cancel(() => result.stream.cancel()); return }

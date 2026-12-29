@@ -20,7 +20,7 @@ test("a startup completed after generation invalidation cannot announce an engin
     generation: 0, snapshot: undefined, inflight: undefined, probeTimer: undefined, retryTimer: undefined, reportEngine }
   const discover = createDiscover({ provider: { reload }, integration: { connection: { active: async () => ({}) } } } as unknown as Plugin.Context, state)
   const pending = discover("setup")
-  for (let i = 0; i < 10; i++) await Promise.resolve()
+  await vi.waitFor(() => expect(ACPClient).toHaveBeenCalledOnce())
   state.generation++
   started({ agentInfo: { name: "fake", version: "1" }, agentCapabilities: {} })
   await pending

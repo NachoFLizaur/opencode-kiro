@@ -17,6 +17,7 @@ import { createStartupQueue } from "./server/startup.js"
 import { createStallReporter } from "./server/stall.js"
 import { createStartupReporter } from "./server/startup-notice.js"
 import { createHostTurns, registerToolCancellation } from "./server/tool-cancellation.js"
+import { registerToolEnvironment } from "./server/tool-environment.js"
 import { buildCleanup, createServerState } from "./server/lifecycle.js"
 import { createLogoutDetector, registerLogoutDetector } from "./server/logout.js"
 import { createRetryGuard, registerRetryGuard } from "./server/retry.js"
@@ -67,13 +68,17 @@ function resolveStall(raw: unknown): KiroPluginOptions["stall"] {
   return Object.keys(stall).length > 0 ? stall : undefined
 }
 
-// setup order: resolve plugin options -> build per-location state -> engine,
-// startup and stall notices (RPC for the TUI) -> registerAuth (Integration `kiro` + Kiro CLI Login OAuth; the transform also
+// setup order: resolve plugin options -> build per-location state ->
+// registerToolEnvironment (hides KIRO_API_KEY from shell commands and MCP
+// servers; first, so it applies before those servers start, unless the host
+// still has to install the plugin) -> engine,
+// startup and stall notices (RPC for the TUI) -> registerAuth (Integration `kiro` + its connect methods; the transform also
 // publishes the logout stage) -> registerDiscovery (captures cwd from
 // integration.list().location, publishes the bundled models, listens for
 // credential events and, unless `discover` is false, starts one discovery that
 // waiting requests follow; without a login it fails them at once) -> registerLogoutDetector (provider-scoped
-// `context` session hook probing kiro-cli's auth state) -> registerRetryGuard
+// `context` session hook probing kiro-cli's auth state while a login is
+// connected, and a credential event listener that drops an outdated flag) -> registerRetryGuard
 // (provider-scoped `retry` session hook that stops retries of failures another
 // attempt cannot fix) -> registerToolCancellation (tool hooks matching Kiro's
 // cancellations to host calls) -> registerAisdkHook (plugin-owned createKiroAcp
@@ -104,15 +109,20 @@ const plugin: Plugin.Plugin = {
     const startupNotice = createStartupReporter(context)
     const stalls = createStallReporter(context, () => state.discovery.state?.cwd)
     state.aisdk.stalled = stalls.report
+    state.aisdk.forgetModels = () => state.discovery.forgetModels?.()
+    state.discovery.connected = (account) => state.aisdk.connected?.(account)
     const turns = createHostTurns()
     const startup = createStartupQueue(startupNotice.report, turns, () => state.discovery.startupSource)
+    state.aisdk.accountChanged = () => { state.discovery.dropModels?.(); startup.recover() }
     const disposeState = buildCleanup(state)
     const cleanup = () => { stalls.dispose(); startupNotice.dispose(); startup.dispose(); engine.dispose(); return disposeState() }
     const logoutDetector = createLogoutDetector(state.logout, {
+      context,
       reload: () => context.integration.reload(),
     })
 
     try {
+      state.disposers.push(await registerToolEnvironment(context))
       state.disposers.push(await engine.register())
       state.disposers.push(await startupNotice.register())
       state.disposers.push(await stalls.register())

@@ -1,6 +1,6 @@
 # Compatibility
 
-`opencode-kiro` `0.6.2` is tested against OpenCode 2 stable
+`opencode-kiro` `0.6.3` is tested against OpenCode 2 stable
 `2.6.7`. OpenCode v1 users should pin `opencode-kiro@0.4.0`.
 This file records the pins; the same values are asserted against
 `package.json` by `test/scaffold.test.ts`.
@@ -10,14 +10,14 @@ This file records the pins; the same values are asserted against
 | Item | Value |
 |---|---|
 | Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
-| Package version | `0.6.2` |
+| Package version | `0.6.3` |
 
-0.6.2 targets OpenCode 2 stable with the provider-domain plugin contract and
+0.6.3 targets OpenCode 2 stable with the provider-domain plugin contract and
 `@opencode/cli@2.6.7` as the reference host. Hosts older than 2.0.4, including the former-scope
 CLI build `0.0.0-beta-19271`, are not supported; use `opencode-kiro@0.5.0-beta.5`
 there. There is no `engines.opencode` constraint.
 
-0.6.2 is checked with kiro-cli 3.14.0. Development builds of 0.6.0 were also checked with
+0.6.3 is checked with kiro-cli 3.14.0. Development builds of 0.6.0 were also checked with
 OpenCode 2.5.1. 0.5.1 and 0.5.2 were tested on 2.0.29.
 
 ## Exact pins (v2-sensitive dependencies)
@@ -27,13 +27,13 @@ OpenCode 2.5.1. 0.5.1 and 0.5.2 were tested on 2.0.29.
 | `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
 | `@opentui/solid` | `0.9.19` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
 | `solid-js` | `1.9.21` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
-| `kiro-acp-ai-provider` | `4.2.0` | dependencies (exact) |
+| `kiro-acp-ai-provider` | `4.2.1` | dependencies (exact) |
 
 ## Development pins and host compatibility
 
 The exact development pin `@opencode/plugin` `2.0.20` is for types and tests only.
 No peer dependency is declared for it because the host supplies the plugin API at runtime.
-0.6.2 targets OpenCode 2 stable and is tested on 2.6.7;
+0.6.3 targets OpenCode 2 stable and is tested on 2.6.7;
 later releases are not guaranteed to work.
 `@opentui/solid` and `solid-js` are exact development pins and optional peers, so installing
 the plugin doesn't install them: inside OpenCode the TUI uses OpenCode's own OpenTUI and
@@ -65,8 +65,9 @@ the plugin.
 | Bundled models, first messages wait for startup | 0.6.0 or later | 2.0.4 or later | any |
 | Stall notice as a line in the TUI instead of a reasoning block | 0.6.2 or later | tested on 2.6.7 | 4.2.0 |
 | PDF input on the v3 engine | 0.6.1 or later | tested on 2.6.7 | 4.1.0 |
+| Kiro API key, pasted or from `KIRO_API_KEY` | 0.6.3 or later | 2.0.4 or later | 4.2.1 |
 
-The plugin pins `kiro-acp-ai-provider` `4.2.0` exactly, so a normal install includes it.
+The plugin pins `kiro-acp-ai-provider` `4.2.1` exactly, so a normal install includes it.
 OpenCode 2.0.0 to 2.0.3 lack the provider API that the plugin uses.
 
 Interrupting a turn while a tool runs was tested on OpenCode 2.6.7 with kiro-cli 3.13.0,
@@ -90,6 +91,8 @@ A message waits up to 60 seconds for Kiro to start, plus up to 5 seconds for a l
 account check. The TUI shows `Kiro is starting…` until the wait ends. Interrupting drops a
 waiting message. OpenCode's toast API can only show a toast, not clear or change one, so a
 hovered toast can delay the next one. `opencode run` shows the wait only in the server log.
+After a switch between a login and an API key, or between two keys, the first message may wait up
+to 15 seconds for a running answer and up to 15 more for the old Kiro process to end.
 
 OpenCode 2.6 and later lowers the context limit of large Claude models to 432,000 for its
 own compaction. Token counts for bundled models still use Kiro's real window.
@@ -106,14 +109,14 @@ its abort signal to stop its own work.
    after the cache is cleared). An exact version is never re-resolved:
 
    ```json
-   { "plugins": ["opencode-kiro@0.6.2"] }
+   { "plugins": ["opencode-kiro@0.6.3"] }
    ```
 
 2. Check the host version with `opencode --version` (or the executable your OpenCode
    2 host installs, such as `opencode2`). The reference package is `@opencode/cli@2.6.7`, which
    reports `opencode v2.6.7`. For a source-built host, run `git rev-parse HEAD`
    in its checkout and compare it with the `v2.6.7` tag commit above.
-   0.6.2 targets OpenCode 2 stable, but later releases than the tested
+   0.6.3 targets OpenCode 2 stable, but later releases than the tested
    2.6.7 are not guaranteed to work.
 3. Confirm the installed `kiro-acp-ai-provider` matches the pin table, from the latest
    numeric cache generation's root. OpenCode 2 caches npm plugins under
@@ -122,7 +125,7 @@ its abort signal to stop its own work.
    Run `npm ls` from the generation's root, not `node_modules/opencode-kiro`:
 
    ```bash
-   ( G="${XDG_CACHE_HOME:-$HOME/.cache}/opencode/npm/opencode-kiro@0.6.2"; N="$(ls "$G" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -1)"; [ -n "$N" ] && cd "$G/$N" && npm ls kiro-acp-ai-provider ) || echo "no cached generation found"
+   ( G="${XDG_CACHE_HOME:-$HOME/.cache}/opencode/npm/opencode-kiro@0.6.3"; N="$(ls "$G" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -1)"; [ -n "$N" ] && cd "$G/$N" && npm ls kiro-acp-ai-provider ) || echo "no cached generation found"
    ```
 
    `npm ls` may report unrelated tree warnings; only the version number matters.

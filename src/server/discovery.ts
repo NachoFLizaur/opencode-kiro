@@ -13,10 +13,12 @@
 // The SDK import stays lazy so dist/server.js loads under plain Node.
 import type { Integration, Model, Plugin, Provider } from "@opencode/plugin"
 import type { KiroACPProviderSettings, ListModelsOptions, ModelWithEfforts } from "kiro-acp-ai-provider"
+import { accountEnv, configuredEnv, connectedAccount, type KiroAccount } from "./account.js"
+import { accountError, refuseStoredLogin } from "./api-key.js"
 import { KIRO_INTEGRATION_ID, KIRO_INTEGRATION_NAME } from "./auth.js"
 import { type HostEvent, listenToHostEvents } from "./host-events.js"
 import { createEngineProbe, hasEngineStatus, type EngineProbe, type EngineStatus } from "./engine.js"
-import { isEngineRefusal, isNotLoggedInMessage, MISSING_CLI } from "./retry.js"
+import { isEngineRefusal, isKeyRefusal, isNotLoggedInMessage, MISSING_CLI } from "./retry.js"
 import { bundledModelInfos } from "./kiro-models.js"
 import { ACCOUNT_CHANGED, STARTUP_CHECK_FAILED, type StartupSource, type StartupUpdate } from "./startup.js"
 
@@ -70,10 +72,12 @@ export interface KiroPluginOptions {
 export interface DiscoveryState {
   cwd: string
   options: KiroPluginOptions
-  /** Changes with every setup, so the host drops models it cached for a disposed one. */
+  /** Changes with every setup and account, so the host drops models it cached for a former one. */
   instance?: string
   reportEngine?: (status: EngineStatus) => void
   startup?: (update: StartupUpdate) => void
+  /** Called with the account each discovery is for. */
+  connected?: (account: KiroAccount) => void
   connectionKey?: string
   engineProbe?: EngineProbe
   snapshot: readonly ModelWithEfforts[] | undefined
@@ -121,6 +125,14 @@ function clearDiscoveryTimers(state: DiscoveryState): void {
   cancelRetry(state)
 }
 
+// Withdraws the models of a former account; a listing that still runs for it is not published.
+function dropModels(state: DiscoveryState): void {
+  clearDiscoveryTimers(state)
+  state.generation += 1
+  state.snapshot = undefined
+  state.inflight = undefined
+}
+
 // discovery resources tracked for the aggregated cleanup (same pattern as
 // AuthResources): transform disposer, event listener disposer, and the state
 // carrying the inflight promise, the probe/retry timers and the generation
@@ -130,6 +142,11 @@ export interface DiscoveryResources {
   disposeTransform: (() => Promise<void>) | undefined
   stopEvents: (() => Promise<void>) | undefined
   startupSource?: StartupSource
+  connected?: DiscoveryState["connected"]
+  /** Makes the host resolve its models again. */
+  forgetModels?: () => void
+  /** Withdraws the models of an account that is no longer connected. */
+  dropModels?: () => void
 }
 
 export function createDiscoveryResources(): DiscoveryResources {
@@ -236,6 +253,12 @@ function accountRefusal(active: unknown, expected: string | undefined): Error | 
 const checkFailed = (error: unknown) =>
   new Error(`${STARTUP_CHECK_FAILED} ${describeError(error)}`, { cause: error })
 
+async function reloadModels(context: Plugin.Context): Promise<void> {
+  try { await context.provider.reload() } catch (error) {
+    console.error(`${LOG_PREFIX} model reload after a connection change failed: ${describeError(error)}`)
+  }
+}
+
 async function verifyAccount(context: Plugin.Context, expected: string | undefined): Promise<void> {
   let active: unknown
   try { active = await context.integration.connection.active(KIRO_INTEGRATION_ID) }
@@ -251,15 +274,17 @@ async function verifyAccount(context: Plugin.Context, expected: string | undefin
 // 3. name the account to the queue, which binds or refuses its waiting requests; another account
 //    first drops the running attempt and the old models
 // 4. coalesces onto an existing in-flight discovery
-// 5. runs `listModels({ cwd, engine })` under a captured generation token, bounded by
-//    DISCOVERY_TIMEOUT_MS; stale completions (`gen !== state.generation`) are discarded silently
+// 5. runs `listModels({ cwd, engine, env })` with the account's environment under a captured
+//    generation token, bounded by DISCOVERY_TIMEOUT_MS; stale completions
+//    (`gen !== state.generation`) are discarded silently. For an API key, a stored kiro-cli login
+//    is ruled out first
 // 6. unique case-sensitive modelIds replace the snapshot, then reload; duplicates and exceptions
 //    keep the previous one
 //
 // A failed or timed-out probe schedules the next attempt after RETRY_BACKOFF_MS[attempt]; the
 // attempt goes through the same steps, so a logout or account change found then is handled alike.
-// Login, engine and missing-CLI failures end the chain at once; the next message starts a new
-// one with `discover("request")`, which waits for its own answer. A new discover() cancels the
+// Login, key, engine and missing-CLI failures end the chain at once; the next message
+// starts a new one with `discover("request")`, which waits for its own answer. A new discover() cancels the
 // pending retry before it starts its own probe, so one attempt chain exists per location. Every
 // current failure is reported on stderr with the `[opencode-kiro]` prefix.
 export function createDiscover(
@@ -274,11 +299,7 @@ export function createDiscover(
     cancelRetry(state)
     state.startup?.({ kind: "failed", error, missingCli })
   }
-  const reload = async () => {
-    try { await context.provider.reload() } catch (error) {
-      console.error(`${LOG_PREFIX} model reload after a connection change failed: ${describeError(error)}`)
-    }
-  }
+  const reload = () => reloadModels(context)
   // apply one probe result: stale or duplicate-id results leave the previous
   // snapshot untouched. A result for the current generation also makes any
   // pending retry redundant.
@@ -335,17 +356,27 @@ export function createDiscover(
     })
   }
 
-  async function runDiscovery(gen: number, attempt: number): Promise<void> {
+  async function runDiscovery(gen: number, attempt: number, active: unknown): Promise<void> {
+    let account: KiroAccount | undefined
     try {
-      const sdk = await import("kiro-acp-ai-provider")
       const probe = (async () => {
-        const resolved = state.options.engine === undefined ? await engineProbe.run({ cwd: state.cwd }) : undefined
+        account = await connectedAccount(context, active)
+        if (gen === state.generation) state.connected?.(account)
+        const env = accountEnv(account, await configuredEnv(context))
+        if (account.type === "key") await refuseStoredLogin(env)
+        const sdk = await import("kiro-acp-ai-provider")
+        // A superseded run must not reach the probe, where it would cancel its successor's.
+        if (gen !== state.generation) throw new Error("Kiro discovery was superseded")
+        const target = { cwd: state.cwd, ...(env && { env }) }
+        // A key needs long to start, so listing its models chooses the engine and the first message reports it.
+        const probes = state.options.engine === undefined && account.type === "login"
+        const resolved = probes ? await engineProbe.run(target) : undefined
         if (gen !== state.generation) throw new Error("Kiro discovery was superseded")
         if (resolved) state.reportEngine?.(resolved)
         const selected = state.options.engine
         const engine = selected ?? resolved?.engine
         const options = {
-          cwd: state.cwd,
+          ...target,
           ...(engine === undefined ? {} : { engine }),
         } satisfies ListModelsOptions
         const models = await sdk.listModels(options)
@@ -356,11 +387,14 @@ export function createDiscover(
       })()
       const discovered = await Promise.race([probe, probeDeadline(gen, probe)])
       await publish(gen, discovered)
-    } catch (error) {
+    } catch (cause) {
       // superseded mid-flight: the outcome no longer matters, stay silent
       if (gen !== state.generation) return
-      const missingCli = describeError(error).startsWith(MISSING_CLI)
-      const terminal = missingCli || isEngineRefusal(describeError(error)) || isNotLoggedInMessage(error)
+      const error = account ? accountError(account, cause) : cause
+      const message = describeError(error)
+      const missingCli = message.startsWith(MISSING_CLI)
+      const terminal = missingCli || isEngineRefusal(message) || isNotLoggedInMessage(error) ||
+        message.startsWith(STARTUP_CHECK_FAILED) || isKeyRefusal(message)
       const delay: number | undefined = terminal ? undefined : RETRY_BACKOFF_MS[attempt]
       if (terminal) fail(error, missingCli)
       else if (state.snapshot !== undefined || delay === undefined) ready()
@@ -368,7 +402,7 @@ export function createDiscover(
       const restart = terminal ? "message or credential change" : "credential change"
       const next = delay === undefined ? `giving up until the next ${restart}` : `retrying in ${delay / 1000}s`
       console.error(
-        `${LOG_PREFIX} model discovery failed for ${state.cwd} (attempt ${attempt + 1}/${RETRY_BACKOFF_MS.length + 1}): ${describeError(error)}; ${next}`,
+        `${LOG_PREFIX} model discovery failed for ${state.cwd} (attempt ${attempt + 1}/${RETRY_BACKOFF_MS.length + 1}): ${message}; ${next}`,
       )
       if (delay !== undefined) scheduleRetry(attempt + 1, delay)
     }
@@ -376,10 +410,10 @@ export function createDiscover(
 
   // start one probe under a fresh generation and track it as the in-flight
   // discovery other callers coalesce onto
-  function start(attempt: number): Promise<void> {
+  function start(attempt: number, active: unknown): Promise<void> {
     const gen = ++state.generation
     if (state.snapshot === undefined) state.startup?.({ kind: "pending" })
-    const run = runDiscovery(gen, attempt).finally(() => {
+    const run = runDiscovery(gen, attempt, active).finally(() => {
       if (state.inflight === run) state.inflight = undefined
     })
     state.inflight = run
@@ -424,6 +458,7 @@ export function createDiscover(
       const known = [state.snapshot, state.connectionKey, state.inflight].some((value) => value !== undefined)
       state.snapshot = undefined
       state.connectionKey = undefined
+      state.connected?.({ type: "login" })
       fail(new Error(LOGGED_OUT))
       if (known) await reload()
       return
@@ -431,10 +466,7 @@ export function createDiscover(
 
     const key = connectionKey(active)
     if (state.connectionKey !== undefined && key !== state.connectionKey) {
-      clearDiscoveryTimers(state)
-      state.generation += 1
-      state.snapshot = undefined
-      state.inflight = undefined
+      dropModels(state)
       attempt = 0
       // Withdraw the old account's models now; the new list may take a minute or never arrive.
       void reload()
@@ -446,7 +478,7 @@ export function createDiscover(
 
     // a fresh chain supersedes any pending retry of the previous one
     cancelRetry(state)
-    return start(attempt)
+    return start(attempt, active)
   }
 
   return discover
@@ -507,6 +539,7 @@ export async function registerDiscovery(
     instance: crypto.randomUUID(),
     reportEngine,
     startup,
+    connected: resources.connected,
     engineProbe,
     snapshot: undefined,
     generation: 0,
@@ -518,6 +551,11 @@ export async function registerDiscovery(
 
   const discover = createDiscover(context, state)
   resources.startupSource = { recover: () => discover("request"), verifyAccount: (key) => verifyAccount(context, key) }
+  resources.dropModels = () => dropModels(state)
+  resources.forgetModels = () => {
+    state.instance = crypto.randomUUID()
+    void reloadModels(context)
+  }
 
   const registration = await context.provider.transform((editor) =>
     applyProviderSnapshot(editor, state),

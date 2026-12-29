@@ -14,6 +14,7 @@ import {
   type SessionCredits,
 } from "../src/tui/credits"
 import {
+  LOGOUT_DIALOG_KEY_MESSAGE,
   LOGOUT_DIALOG_MESSAGE,
   LOGOUT_DIALOG_TITLE,
   PROVIDER_CONNECT_COMMAND,
@@ -801,13 +802,15 @@ describe("credits carried by ended events", () => {
 // logout dialog: the `integration.updated` watcher over the kiroLoggedOut flag
 // ---------------------------------------------------------------------------
 
-/** kiro integration fixture carrying the given stage (or no flag) and connections */
+/** kiro integration fixture carrying the given stage (or no flag), which names every stored credential, and connections */
 const kiroIntegration = (
   stage: "suspected" | "confirmed" | undefined,
   connections: LogoutIntegration["connections"] = [{ type: "credential", id: "cred-1" }],
 ): LogoutIntegration => ({
   id: "kiro",
-  ...(stage === undefined ? {} : { metadata: { kiroLoggedOut: { stage } } }),
+  ...(stage === undefined ? {} : { metadata: { kiroLoggedOut: {
+    stage, credentialIDs: connections.filter(({ type, id }) => type === "credential" && id).map(({ id }) => id),
+  } } }),
   connections,
 })
 
@@ -914,6 +917,17 @@ describe("logout watcher: reading the flag", () => {
     expect(kiroCredentialIDs(undefined)).toEqual([])
   })
 
+  test("kiroCredentialIDs keeps to the logins the flag names; a flag without names, to marked logins", () => {
+    const connections = [
+      { type: "credential", id: "login", method: "oauth" }, { type: "credential", id: "key", method: "key" },
+      { type: "credential", id: "unlabeled" }, { type: "env", id: "login" },
+    ]
+    const flagged = (flag: object) => [{ id: "kiro", metadata: { kiroLoggedOut: { stage: "confirmed", ...flag } }, connections }]
+    expect(kiroCredentialIDs(flagged({ credentialIDs: ["login", "gone"] }))).toEqual(["login"])
+    expect(kiroCredentialIDs(flagged({ credentialIDs: [] }))).toEqual([])
+    expect(kiroCredentialIDs(flagged({ credentialIDs: ["unlabeled"] }))).toEqual(["unlabeled"])
+    expect(kiroCredentialIDs(flagged({}))).toEqual(["login"])
+  })
 })
 
 describe("logout watcher: suspected stage", () => {
@@ -932,6 +946,29 @@ describe("logout watcher: suspected stage", () => {
     // nothing destructive before the user answers
     expect(w.remove).not.toHaveBeenCalled()
     expect(w.dispatch).not.toHaveBeenCalled()
+  })
+
+  test.each<[string, LogoutIntegration["connections"][number], boolean]>([
+    ["a pasted key", { type: "credential", id: "key", method: "key" }, true],
+    ["a key on a host that does not name its kind", { type: "credential", id: "key" }, true],
+    ["the variable", { type: "env", name: "KIRO_API_KEY" }, true],
+    ["another login", { type: "credential", id: "other", method: "oauth" }, false],
+    ["a variable Kiro does not read", { type: "env", name: "TEAM_KEY" }, false],
+  ])("beside the stale login, %s decides the message", async (_name, connection, key) => {
+    for (const credentialIDs of [["login"], undefined]) {
+      const w = makeWatcher()
+      w.setIntegrations([{
+        id: "kiro", metadata: { kiroLoggedOut: { stage: "suspected", credentialIDs } },
+        connections: [{ type: "credential", id: "login" }, connection],
+      }])
+      w.watcher.handle({})
+      await settle()
+      expect(w.confirm).toHaveBeenCalledExactlyOnceWith({
+        title: LOGOUT_DIALOG_TITLE,
+        message: key && credentialIDs ? LOGOUT_DIALOG_KEY_MESSAGE : LOGOUT_DIALOG_MESSAGE,
+      })
+    }
+    expect(LOGOUT_DIALOG_KEY_MESSAGE).toBe("OpenCode uses your Kiro API key from now on. Log in to Kiro CLI again instead?")
   })
 
   test("repeated suspected updates never re-prompt within the episode", async () => {
@@ -1048,13 +1085,29 @@ describe("logout watcher: confirmed stage", () => {
     expect(w.integrationList.mock.invocationCallOrder[0]).toBeGreaterThan(
       w.integrationSync.mock.invocationCallOrder[0]!,
     )
-    expect(w.remove).toHaveBeenCalledWith({ credentialID: "cred-1" })
     expect(w.confirm).toHaveBeenCalledTimes(1)
+    await w.answer(true)
+    expect(w.remove).toHaveBeenCalledWith({ credentialID: "cred-1" })
   })
 
-  test("removes the credential connections once and shows the dialog when it was not shown yet", async () => {
+  test("an episode that begins as confirmed shows the dialog and removes only after a yes", async () => {
     const w = makeWatcher()
 
+    await w.update("confirmed", TWO_CREDENTIALS)
+
+    expect(w.remove).not.toHaveBeenCalled()
+    expect(w.confirm).toHaveBeenCalledTimes(1)
+    expect(w.dispatch).not.toHaveBeenCalled()
+
+    await w.answer(true)
+    expect(w.remove.mock.calls).toEqual([[{ credentialID: "cred-1" }], [{ credentialID: "cred-2" }]])
+    expect(w.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  test("removes the credential connections once although the dialog was not answered", async () => {
+    const w = makeWatcher()
+
+    await w.update("suspected", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
 
     expect(w.remove).toHaveBeenCalledTimes(2)
@@ -1066,6 +1119,7 @@ describe("logout watcher: confirmed stage", () => {
   test("repeated confirmed updates neither remove again nor re-prompt", async () => {
     const w = makeWatcher()
 
+    await w.update("suspected", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
@@ -1094,6 +1148,7 @@ describe("logout watcher: confirmed stage", () => {
 
   test("confirm after an automatic removal does not remove again", async () => {
     const w = makeWatcher()
+    await w.update("suspected", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
     expect(w.remove).toHaveBeenCalledTimes(2)
 
@@ -1133,10 +1188,12 @@ describe("logout watcher: episodes and re-arming", () => {
 
   test("a new episode after confirmed removes again", async () => {
     const w = makeWatcher()
+    await w.update("suspected")
     await w.update("confirmed")
     expect(w.remove).toHaveBeenCalledTimes(1)
 
     await w.update(undefined)
+    await w.update("suspected")
     await w.update("confirmed")
 
     expect(w.remove).toHaveBeenCalledTimes(2)
@@ -1154,6 +1211,16 @@ describe("logout watcher: episodes and re-arming", () => {
 
     expect(w.remove).not.toHaveBeenCalled()
     expect(w.dispatch).not.toHaveBeenCalled()
+  })
+
+  test("a confirm that arrives before the update that ends the episode removes nothing", async () => {
+    const w = makeWatcher()
+    await w.update("suspected", TWO_CREDENTIALS)
+
+    w.setIntegrations([kiroIntegration(undefined, TWO_CREDENTIALS)])
+    await w.answer(true)
+
+    expect(w.remove).not.toHaveBeenCalled()
   })
 
   test("a confirm that arrives after dispose is ignored, and disposed watchers drop updates", async () => {
@@ -1283,6 +1350,7 @@ describe("logout watcher: failures and unrelated updates", () => {
     const w = makeWatcher()
     w.remove.mockRejectedValue(new Error("remove failed"))
 
+    await w.update("suspected", TWO_CREDENTIALS)
     await w.update("confirmed", TWO_CREDENTIALS)
 
     expect(w.remove).toHaveBeenCalledTimes(2)
