@@ -11,6 +11,41 @@ host per release; later releases are not guaranteed to work. It is published to 
 `opencode-kiro@0.4.0`.
 Current pins: [docs/COMPATIBILITY.md](./docs/COMPATIBILITY.md).
 
+## [0.6.4] - 2026-12-31
+
+Deletes Kiro sessions together with their chats and moves `kiro-acp-ai-provider` to `4.2.2`.
+Same tested host as 0.6.3, OpenCode 2.6.7 with kiro-cli 3.14.0; it also works on OpenCode
+2.7.0. This release is published to npm `latest` from `main`. OpenCode v1 users should stay
+on `opencode-kiro@0.4.0`.
+
+### Compatibility
+
+| Item | Value |
+|---|---|
+| Tested OpenCode commit (`v2.6.7` tag) | `e78283a2217c8c7501c5b45a4687ab1781f8e8c2` |
+| Package version | `0.6.4` |
+
+| Package | Pinned version | Where |
+|---|---|---|
+| `@opencode/plugin` | `2.0.20` | devDependencies (exact; types and tests only); no peer dependency |
+| `@opentui/solid` | `0.9.19` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
+| `solid-js` | `1.9.21` | devDependencies (exact); optional peer `*`; bundler-external, never bundled |
+| `kiro-acp-ai-provider` | `4.2.2` | dependencies (exact; moved from `4.2.1`) |
+
+Targets OpenCode 2 stable, with `@opencode/cli@2.6.7` as the reference host; later
+releases are not guaranteed to work. Pin the install to `opencode-kiro@0.6.4`.
+
+### Added
+
+- Deleting a chat in OpenCode also deletes its Kiro sessions, including those of its
+  subagents. Archived chats keep them. Some sessions go only after Kiro's next start, and a
+  session stays if something else may still use it.
+
+### Changed
+
+- On Kiro's v3 engine, temporary sessions, such as those for chat titles, are usually deleted
+  right after use.
+
 ## [0.6.3] - 2026-12-29
 
 Adds the login with a Kiro API key and moves `kiro-acp-ai-provider` to `4.2.1`. Same tested
@@ -982,6 +1017,7 @@ v1 plugin contract throughout: singular `plugin` arrays in `opencode.json` and
 `tui.json`, the `opencode plugin opencode-kiro` installer, and `part.metadata.kiro`
 credits. Full documentation: the README at the `v0.4.0` tag.
 
+[0.6.4]: https://www.npmjs.com/package/opencode-kiro/v/0.6.4
 [0.6.3]: https://www.npmjs.com/package/opencode-kiro/v/0.6.3
 [0.6.2]: https://www.npmjs.com/package/opencode-kiro/v/0.6.2
 [0.6.1]: https://www.npmjs.com/package/opencode-kiro/v/0.6.1
